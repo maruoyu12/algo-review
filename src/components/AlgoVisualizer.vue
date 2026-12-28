@@ -1,6 +1,13 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { buildTrace, defaultSpeedMsForKind, normalizeSpeedMs } from '../logic/visualizers'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  buildTrace,
+  defaultSpeedMsFor,
+  normalizeSpeedMs,
+  hasVisualizer,
+  VISUALIZERS,
+} from '../logic/visualizers'
+import { friendlyJsonError } from '../logic/input-guard'
 
 const props = defineProps({
   algoId: { type: String, required: true },
@@ -8,17 +15,21 @@ const props = defineProps({
 })
 
 const errorText = ref('')
-const trace = ref({ kind: 'unsupported', steps: [], title: '' })
+const parseHint = ref('')
+const trace = ref({ view: 'none', title: '', steps: [] })
 
 const idx = ref(0)
 const playing = ref(false)
 const speedMs = ref(600)
 let timer = null
+let debounceTimer = null
 
 const canPlay = computed(() => (trace.value.steps?.length ?? 0) > 1)
 const step = computed(() => trace.value.steps?.[idx.value] ?? null)
 const total = computed(() => trace.value.steps?.length ?? 0)
 const progressText = computed(() => (total.value ? `${idx.value + 1} / ${total.value}` : '0 / 0'))
+const supportedCount = computed(() => Object.keys(VISUALIZERS).length)
+const barsDense = computed(() => (step.value?.arr?.length ?? 0) > 40)
 
 function stopTimer() {
   if (timer) {
@@ -27,27 +38,48 @@ function stopTimer() {
   }
 }
 
-const parseAndBuild = () => {
-  playing.value = false
-  stopTimer()
-  idx.value = 0
+const buildFromText = (text) => {
   errorText.value = ''
-
+  parseHint.value = ''
+  let parsed
   try {
-    const parsed = JSON.parse(props.inputText)
+    parsed = JSON.parse(text)
+  } catch (e) {
+    // 输入打到一半是常态：保留上一次成功的演示，只给一条轻提示
+    if (hasVisualizer(props.algoId)) {
+      parseHint.value = `输入还不是合法 JSON，先保留上一次演示。${friendlyJsonError(e, text)}`
+    }
+    return
+  }
+  try {
     const t = buildTrace(props.algoId, parsed)
     trace.value = t
-    speedMs.value = defaultSpeedMsForKind(t.kind)
+    speedMs.value = defaultSpeedMsFor(props.algoId)
   } catch (e) {
-    trace.value = { kind: 'unsupported', steps: [], title: '无法生成演示' }
+    trace.value = { view: 'none', title: '无法生成演示', steps: [] }
     errorText.value = e instanceof Error ? e.message : String(e)
   }
 }
 
+const rebuild = () => {
+  playing.value = false
+  stopTimer()
+  idx.value = 0
+  buildFromText(props.inputText)
+}
+
+// 切换算法：立即重建；输入文本变化：300ms 防抖后重建
+watch(() => props.algoId, rebuild)
 watch(
-  () => [props.algoId, props.inputText],
-  () => parseAndBuild(),
-  { immediate: true }
+  () => props.inputText,
+  () => {
+    playing.value = false
+    stopTimer()
+    idx.value = 0
+    clearTimeout(debounceTimer)
+    debounceTimer = setTimeout(() => buildFromText(props.inputText), 300)
+  },
+  { immediate: true },
 )
 
 const toggle = () => {
@@ -73,12 +105,35 @@ const reset = () => {
   idx.value = 0
 }
 
+// 进度拖动条：拖动即暂停并跳步
+const onScrub = (e) => {
+  playing.value = false
+  stopTimer()
+  idx.value = Number(e.target.value)
+}
+
+// 键盘快捷键：← → 单步，空格播放/暂停（输入框聚焦时不抢按键）
+const onKey = (e) => {
+  const tag = e.target?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  if (e.key === 'ArrowLeft') {
+    prev()
+    e.preventDefault()
+  } else if (e.key === 'ArrowRight') {
+    next()
+    e.preventDefault()
+  } else if (e.key === ' ') {
+    toggle()
+    e.preventDefault()
+  }
+}
+onMounted(() => window.addEventListener('keydown', onKey))
+
 watch(
   () => playing.value,
   (p) => {
     stopTimer()
-    if (!p) return
-    if (!canPlay.value) return
+    if (!p || !canPlay.value) return
     timer = setInterval(() => {
       if (idx.value >= total.value - 1) {
         playing.value = false
@@ -87,10 +142,98 @@ watch(
       }
       idx.value++
     }, normalizeSpeedMs(speedMs.value))
-  }
+  },
 )
 
-onBeforeUnmount(() => stopTimer())
+onBeforeUnmount(() => {
+  stopTimer()
+  clearTimeout(debounceTimer)
+  window.removeEventListener('keydown', onKey)
+})
+
+// ---- 变化高亮：与上一步逐格对比，值变了的格子闪一下，让“这一步发生了什么”一眼可见 ----
+const changedSet = computed(() => {
+  const i = idx.value
+  if (i <= 0) return null
+  const prev = trace.value.steps[i - 1]
+  const cur = trace.value.steps[i]
+  if (!prev || !cur) return null
+  const s = new Set()
+  if (Array.isArray(cur.arr) && Array.isArray(prev.arr)) {
+    cur.arr.forEach((v, k) => {
+      if (String(v) !== String(prev.arr[k])) s.add(`a${k}`)
+    })
+  }
+  if (Array.isArray(cur.row) && Array.isArray(prev.row)) {
+    cur.row.forEach((v, k) => {
+      if (String(v) !== String(prev.row[k])) s.add(`r${k}`)
+    })
+  }
+  if (Array.isArray(cur.rows) && Array.isArray(prev.rows)) {
+    cur.rows.forEach((row, ri) =>
+      (row ?? []).forEach((c, k) => {
+        if (c?.t !== prev.rows[ri]?.[k]?.t) s.add(`${ri}:${k}`)
+      }),
+    )
+  }
+  return s
+})
+const isChanged = (key) => changedSet.value?.has(key) ?? false
+
+// ---- 渲染辅助 ----
+const MARK_CLASS = {
+  i: 'mk-green',
+  j: 'mk-orange',
+  a: 'mk-green',
+  b: 'mk-orange',
+  cmp: 'mk-orange',
+  pivot: 'mk-purple',
+  mid: 'mk-purple',
+  key: 'mk-accent',
+  min: 'mk-blue',
+  write: 'mk-green',
+  cur: 'mk-accent',
+  relax: 'mk-orange',
+  done: 'mk-done',
+  heapEnd: 'mk-done',
+  l: 'mk-green',
+  r: 'mk-orange',
+}
+const markClassOf = (k) => {
+  const marks = step.value?.marks ?? {}
+  return Object.entries(marks)
+    .filter(([, v]) => v === k)
+    .map(([name]) => MARK_CLASS[name] ?? 'mk-accent')
+    .slice(0, 2)
+    .join(' ')
+}
+const isOutOfRange = (k) => {
+  const range = step.value?.range
+  if (!range) return false
+  return k < range[0] || k > range[1]
+}
+
+const kvEntries = computed(() => Object.entries(step.value?.kv ?? {}))
+
+const barHeight = (x) => {
+  const arr = step.value?.arr ?? []
+  const maxAbs = Math.max(1, ...arr.map((v) => Math.abs(Number(v)) || 0))
+  return Math.max(12, Math.round((Math.abs(Number(x)) / maxAbs) * 110))
+}
+
+// chips 有 labels 时（如 Dijkstra 的节点名）：值为主文本，节点名为角标
+const cellSub = (k) => (trace.value.labels ? String(trace.value.labels[k]) : null)
+
+// rows 视图：单元格种类 → 样式类
+const ROW_KIND = {
+  acc: 'mcell--ti',
+  g: 'mk-green',
+  o: 'mk-orange',
+  p: 'mk-purple',
+  mut: 'mcell--lps',
+  done: 'mk-done',
+}
+const rowCellClass = (c, r, k) => [ROW_KIND[c?.k] ?? '', isChanged(`${r}:${k}`) ? 'chg' : '']
 </script>
 
 <template>
@@ -118,80 +261,149 @@ onBeforeUnmount(() => stopTimer())
     </div>
 
     <div v-if="errorText" class="viz__error">{{ errorText }}</div>
+    <div v-else-if="parseHint" class="viz__hint">{{ parseHint }}</div>
 
-    <div v-if="trace.kind === 'unsupported'" class="viz__empty">
+    <input
+      v-if="total > 1"
+      class="scrub"
+      type="range"
+      min="0"
+      :max="total - 1"
+      step="1"
+      :value="idx"
+      aria-label="演示进度"
+      @input="onScrub"
+    />
+
+    <div v-if="trace.view === 'none'" class="viz__empty">
       <div>这个算法暂时没有动态演示。</div>
-      <div class="viz__emptySub">已支持：二分查找 / 双指针两数之和 / 冒泡排序</div>
+      <div class="viz__emptySub">
+        已支持 {{ supportedCount }} 种（全部条目）：六种排序 / 查找 / 双指针 / 栈队列 / 哈希 / 数学 / DP / 图
+        / 并查集
+      </div>
     </div>
 
     <div v-else class="viz__stage">
       <div class="note">{{ step?.note }}</div>
 
-      <div v-if="trace.kind === 'binary-search'" class="row">
-        <div class="chips">
-          <div
-            v-for="(x, k) in step.arr"
-            :key="k"
-            class="chip"
-            :class="{
-              'chip--l': k === step.l,
-              'chip--r': k === step.r,
-              'chip--mid': k === step.mid,
-              'chip--out': k < step.l || k > step.r,
-            }"
-          >
-            {{ x }}
-          </div>
-        </div>
-        <div class="kv">
-          <div class="kv__line"><span class="kv__k">target</span><span class="kv__v">{{ step.target }}</span></div>
-          <div class="kv__line"><span class="kv__k">l</span><span class="kv__v">{{ step.l }}</span></div>
-          <div class="kv__line"><span class="kv__k">r</span><span class="kv__v">{{ step.r }}</span></div>
-          <div class="kv__line"><span class="kv__k">mid</span><span class="kv__v">{{ step.mid }}</span></div>
-        </div>
-      </div>
-
-      <div v-else-if="trace.kind === 'two-sum-sorted'" class="row">
-        <div class="chips">
-          <div
-            v-for="(x, k) in step.arr"
-            :key="k"
-            class="chip"
-            :class="{
-              'chip--i': k === step.i,
-              'chip--j': k === step.j,
-            }"
-          >
-            {{ x }}
-          </div>
-        </div>
-        <div class="kv">
-          <div class="kv__line"><span class="kv__k">target</span><span class="kv__v">{{ step.target }}</span></div>
-          <div class="kv__line"><span class="kv__k">i</span><span class="kv__v">{{ step.i }}</span></div>
-          <div class="kv__line"><span class="kv__k">j</span><span class="kv__v">{{ step.j }}</span></div>
-          <div class="kv__line"><span class="kv__k">sum</span><span class="kv__v">{{ step.sum }}</span></div>
-        </div>
-      </div>
-
-      <div v-else-if="trace.kind === 'bubble-sort'" class="row">
-        <div class="bars">
+      <!-- 数组型：柱条 / 色块 -->
+      <div v-if="trace.view === 'array'" class="row">
+        <div v-if="trace.variant === 'bars'" class="bars" :class="{ 'bars--dense': barsDense }">
           <div
             v-for="(x, k) in step.arr"
             :key="k"
             class="bar"
-            :class="{
-              'bar--a': step.comparing && k === step.comparing[0],
-              'bar--b': step.comparing && k === step.comparing[1],
-            }"
-            :style="{ height: `${Math.max(8, Math.abs(Number(x)) * 7 + 10)}px` }"
+            :class="[markClassOf(k), { 'cell--out': isOutOfRange(k), chg: isChanged(`a${k}`) }]"
+            :style="{ height: `${barHeight(x)}px` }"
           >
             <span class="bar__v">{{ x }}</span>
           </div>
         </div>
-        <div class="kv">
-          <div class="kv__line"><span class="kv__k">i</span><span class="kv__v">{{ step.i }}</span></div>
-          <div class="kv__line"><span class="kv__k">j</span><span class="kv__v">{{ step.j }}</span></div>
-          <div class="kv__line"><span class="kv__k">交换</span><span class="kv__v">{{ step.swapped ? '是' : '否' }}</span></div>
+        <div v-else class="chips">
+          <div
+            v-for="(x, k) in step.arr"
+            :key="k"
+            class="chip"
+            :class="[markClassOf(k), { 'cell--out': isOutOfRange(k), chg: isChanged(`a${k}`) }]"
+          >
+            <span v-if="cellSub(k)" class="chip__sub">{{ cellSub(k) }}</span>
+            <span>{{ x }}</span>
+          </div>
+        </div>
+
+        <div v-if="kvEntries.length" class="kv">
+          <div v-for="[k, v] in kvEntries" :key="k" class="kv__line">
+            <span class="kv__k">{{ k }}</span><span class="kv__v">{{ v }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- dp 表型 -->
+      <div v-else-if="trace.view === 'dp'" class="row">
+        <div class="dp">
+          <div class="dp__row dp__row--head">
+            <div class="dp__corner">{{ trace.static?.rowLabel }}</div>
+            <div
+              v-for="(c, k) in trace.static?.cols ?? []"
+              :key="k"
+              class="dp__cell dp__cell--col"
+              :class="{ 'dp__cell--active': k === step.active }"
+            >
+              {{ c }}
+            </div>
+          </div>
+          <div class="dp__row">
+            <div class="dp__corner">{{ trace.static?.rowLabel }}</div>
+            <div
+              v-for="(v, k) in step.row"
+              :key="k"
+              class="dp__cell"
+              :class="{ 'dp__cell--active': k === step.active, chg: isChanged(`r${k}`) }"
+            >
+              {{ v }}
+            </div>
+          </div>
+        </div>
+
+        <div v-if="kvEntries.length" class="kv">
+          <div v-for="[k, v] in kvEntries" :key="k" class="kv__line">
+            <span class="kv__k">{{ k }}</span><span class="kv__v">{{ v }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 字符串匹配型 -->
+      <div v-else-if="trace.view === 'match'" class="matchwrap">
+        <div class="mline">
+          <span class="mline__k">text</span>
+          <span
+            v-for="(c, k) in trace.static?.text ?? []"
+            :key="`t${k}`"
+            class="mcell"
+            :class="{ 'mcell--ti': k === step.ti }"
+            >{{ c }}</span
+          >
+        </div>
+        <div class="mline">
+          <span class="mline__k">pattern</span>
+          <span
+            v-for="(c, k) in trace.static?.pattern ?? []"
+            :key="`p${k}`"
+            class="mcell"
+            :class="{ 'mcell--pj': k === step.pj }"
+            >{{ c }}</span
+          >
+        </div>
+        <div class="mline">
+          <span class="mline__k">lps</span>
+          <span
+            v-for="(v, k) in trace.static?.lps ?? []"
+            :key="`l${k}`"
+            class="mcell mcell--lps"
+            :class="{ 'mcell--on': k < step.lpsK }"
+            >{{ v }}</span
+          >
+        </div>
+
+        <div v-if="kvEntries.length" class="kv kv--wide">
+          <div v-for="[k, v] in kvEntries" :key="k" class="kv__line">
+            <span class="kv__k">{{ k }}</span><span class="kv__v">{{ v }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 多行单元格型（栈/队列/图遍历/哈希表/拓扑等） -->
+      <div v-else-if="trace.view === 'rows'" class="matchwrap">
+        <div v-for="(row, r) in step.rows ?? []" :key="r" class="mline">
+          <span class="mline__k">{{ trace.static?.rows?.[r] ?? r }}</span>
+          <span v-if="!row.length" class="mcell mcell--empty">空</span>
+          <span v-for="(c, k) in row" :key="k" class="mcell" :class="rowCellClass(c, r, k)">{{ c?.t }}</span>
+        </div>
+
+        <div v-if="kvEntries.length" class="kv kv--wide">
+          <div v-for="[k, v] in kvEntries" :key="k" class="kv__line">
+            <span class="kv__k">{{ k }}</span><span class="kv__v">{{ v }}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -207,7 +419,10 @@ onBeforeUnmount(() => stopTimer())
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-height: 240px;
+  flex: 1 1 auto;
+  min-height: 300px;
+  /* 容器查询基准：按演示卡片自身宽度切换布局 */
+  container-type: inline-size;
 }
 .viz__top {
   display: flex;
@@ -246,6 +461,20 @@ onBeforeUnmount(() => stopTimer())
   opacity: 0.55;
   cursor: not-allowed;
 }
+.scrub {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.chg {
+  animation: chg-pulse 0.6s ease;
+}
+@keyframes chg-pulse {
+  0% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent);
+    background: color-mix(in srgb, var(--accent) 30%, var(--panel));
+  }
+}
 .speed {
   margin-left: auto;
   display: inline-flex;
@@ -278,6 +507,14 @@ onBeforeUnmount(() => stopTimer())
   padding: 10px;
   font-size: 13px;
 }
+.viz__hint {
+  border: 1px dashed color-mix(in srgb, #f59e0b 45%, var(--border));
+  background: color-mix(in srgb, #f59e0b 8%, var(--panel));
+  color: var(--muted);
+  border-radius: 12px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
 .viz__empty {
   border: 1px dashed var(--border);
   border-radius: 12px;
@@ -295,18 +532,46 @@ onBeforeUnmount(() => stopTimer())
   border-radius: 12px;
   background: var(--code-bg);
   padding: 10px;
-  min-height: 150px;
+  /* 阶段区高度固定区间 + 内部滚动：播放时行数变化不再牵动卡片/整行高度（防抖动） */
+  min-height: 260px;
+  max-height: 380px;
+  overflow-y: auto;
 }
 .note {
   font-size: 12px;
   color: var(--muted);
   margin-bottom: 10px;
+  min-height: 2.4em;
 }
 .row {
   display: grid;
-  grid-template-columns: 1fr 160px;
+  grid-template-columns: 1fr 170px;
   gap: 12px;
   align-items: start;
+}
+/* 演示卡片宽度不足时，kv 面板换到下方 */
+@container (max-width: 560px) {
+  .row {
+    grid-template-columns: 1fr;
+  }
+  .viz__stage {
+    min-height: 220px;
+    max-height: 300px;
+  }
+  /* 窄容器：dp 列头/数值缩字号，尽量不出现横向滚动 */
+  .dp__cell {
+    font-size: 10px;
+    min-width: 18px;
+    min-height: 26px;
+  }
+  .dp__cell--col {
+    font-size: 10px;
+  }
+  .dp__corner {
+    flex-basis: 22px;
+    min-width: 22px;
+    font-size: 10px;
+  }
 }
 @media (max-width: 980px) {
   .row {
@@ -317,6 +582,35 @@ onBeforeUnmount(() => stopTimer())
     width: 100%;
     justify-content: space-between;
   }
+}
+
+/* 元素标记色 */
+.mk-green {
+  border-color: color-mix(in srgb, #22c55e 60%, var(--border)) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #22c55e 12%, transparent);
+}
+.mk-orange {
+  border-color: color-mix(in srgb, #f97316 60%, var(--border)) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #f97316 12%, transparent);
+}
+.mk-purple {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border)) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.mk-blue {
+  border-color: color-mix(in srgb, #3b82f6 60%, var(--border)) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #3b82f6 12%, transparent);
+}
+.mk-accent {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.mk-done {
+  border-color: color-mix(in srgb, var(--muted) 55%, var(--border)) !important;
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+}
+.cell--out {
+  opacity: 0.35;
 }
 
 .chips {
@@ -334,27 +628,14 @@ onBeforeUnmount(() => stopTimer())
   color: var(--text-h);
   font-family: var(--mono);
   font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
-.chip--out {
-  opacity: 0.45;
-}
-.chip--mid {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-}
-.chip--l {
-  border-color: color-mix(in srgb, #22c55e 55%, var(--border));
-}
-.chip--r {
-  border-color: color-mix(in srgb, #f97316 55%, var(--border));
-}
-.chip--i {
-  border-color: color-mix(in srgb, #22c55e 55%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, #22c55e 12%, transparent);
-}
-.chip--j {
-  border-color: color-mix(in srgb, #f97316 55%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, #f97316 12%, transparent);
+.chip__sub {
+  font-size: 10px;
+  color: var(--muted);
+  margin-bottom: 2px;
 }
 
 .kv {
@@ -364,6 +645,10 @@ onBeforeUnmount(() => stopTimer())
   padding: 10px;
   color: var(--text-h);
   font-size: 12px;
+  align-self: start;
+}
+.kv--wide {
+  margin-top: 12px;
 }
 .kv__line {
   display: flex;
@@ -376,39 +661,155 @@ onBeforeUnmount(() => stopTimer())
 }
 .kv__v {
   font-family: var(--mono);
+  text-align: right;
+  word-break: break-all;
 }
 
 .bars {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: 6px;
   min-height: 140px;
   padding: 4px 2px;
 }
 .bar {
-  width: 42px;
-  border-radius: 10px;
+  flex: 1 1 0;
+  min-width: 5px;
+  max-width: 46px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--panel) 70%, var(--accent-bg));
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 6px 0;
-  position: relative;
-  transition: transform 0.12s ease, border-color 0.12s ease;
+  padding: 4px 0;
+  transition:
+    height 0.12s ease,
+    border-color 0.12s ease;
 }
-.bar--a {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, #22c55e 55%, var(--border));
-}
-.bar--b {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, #f97316 55%, var(--border));
+.bars--dense .bar__v {
+  display: none;
 }
 .bar__v {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-h);
+}
+
+/* dp 表：所有列等宽弹性收缩，窄容器也放得下（表头/数据同宽永远对齐），
+   只有列数实在太多时才允许横向滚动兜底 */
+.dp {
+  overflow-x: auto;
+}
+.dp__row {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.dp__corner {
+  flex: 0 0 30px;
+  min-width: 30px;
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dp__cell {
+  flex: 1 1 0;
+  min-width: 24px;
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 65%, var(--code-bg));
+  color: var(--text-h);
+  font-family: var(--mono);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.dp__cell--col {
+  background: color-mix(in srgb, var(--panel) 40%, var(--code-bg));
+  color: var(--muted);
+  font-size: 11px;
+  min-height: 26px;
+}
+.dp__cell--active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* 字符串 / 拓扑 行 */
+.matchwrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.mline__k {
+  min-width: 56px;
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.mcell {
+  min-width: 26px;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 65%, var(--code-bg));
+  color: var(--text-h);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: center;
+}
+.mcell--ti {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.mcell--pj {
+  border-color: color-mix(in srgb, #f97316 60%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, #f97316 12%, transparent);
+}
+.mcell--queue {
+  border-color: color-mix(in srgb, #22c55e 60%, var(--border));
+}
+.mcell--order {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: color-mix(in srgb, var(--accent-bg) 60%, transparent);
+}
+.mcell--lps {
+  color: var(--muted);
+}
+.mcell--on {
+  color: var(--text-h);
+}
+.mcell--empty {
+  color: var(--muted);
+  border-style: dashed;
 }
 </style>
 
+<style scoped>
+/* 移动端：触控目标 ≥ 40px，速度滑杆占满剩余宽度 */
+@media (max-width: 980px) {
+  .btn2 {
+    padding: 10px 14px;
+    font-size: 13px;
+  }
+  .speed__range {
+    flex: 1 1 auto;
+    width: auto;
+  }
+  .speed {
+    padding: 9px 12px;
+  }
+}
+</style>

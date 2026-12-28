@@ -28,7 +28,7 @@ export const bubbleSort = attachCode(
     if (!swapped) break
   }
   return arr
-}`
+}`,
 )
 
 export const quickSort = attachCode(
@@ -75,7 +75,7 @@ export const quickSort = attachCode(
   }
   sort(0, arr.length - 1)
   return arr
-}`
+}`,
 )
 
 export const mergeSort = attachCode(
@@ -118,7 +118,7 @@ export const mergeSort = attachCode(
     return merge(sort(xs.slice(0, mid)), sort(xs.slice(mid)))
   }
   return sort([...arr])
-}`
+}`,
 )
 
 export const binarySearch = attachCode(
@@ -143,7 +143,7 @@ export const binarySearch = attachCode(
     else r = mid - 1
   }
   return -1
-}`
+}`,
 )
 
 export const twoSumSorted = attachCode(
@@ -168,7 +168,7 @@ export const twoSumSorted = attachCode(
     else j--
   }
   return [-1, -1]
-}`
+}`,
 )
 
 export const validParentheses = attachCode(
@@ -196,7 +196,7 @@ export const validParentheses = attachCode(
     } else return false
   }
   return stack.length === 0
-}`
+}`,
 )
 
 export const fibDP = attachCode(
@@ -225,7 +225,7 @@ export const fibDP = attachCode(
     b = c
   }
   return b
-}`
+}`,
 )
 
 export const knapsack01 = attachCode(
@@ -260,7 +260,7 @@ export const knapsack01 = attachCode(
     }
   }
   return dp[capacity]
-}`
+}`,
 )
 
 export const dfsStack = attachCode(
@@ -296,7 +296,7 @@ export const dfsStack = attachCode(
     for (let i = next.length - 1; i >= 0; i--) stack.push(next[i])
   }
   return order
-}`
+}`,
 )
 
 export const insertionSort = attachCode(
@@ -325,7 +325,7 @@ export const insertionSort = attachCode(
     arr[j + 1] = x
   }
   return arr
-}`
+}`,
 )
 
 export const selectionSort = attachCode(
@@ -336,7 +336,9 @@ export const selectionSort = attachCode(
       for (let j = i + 1; j < arr.length; j++) {
         if (arr[j] < arr[min]) min = j
       }
-      if (min !== i) ;[arr[i], arr[min]] = [arr[min], arr[i]]
+      if (min !== i) {
+        ;[arr[i], arr[min]] = [arr[min], arr[i]]
+      }
     }
     return arr
   },
@@ -347,10 +349,12 @@ export const selectionSort = attachCode(
     for (let j = i + 1; j < arr.length; j++) {
       if (arr[j] < arr[min]) min = j
     }
-    if (min !== i) ;[arr[i], arr[min]] = [arr[min], arr[i]]
+    if (min !== i) {
+      ;[arr[i], arr[min]] = [arr[min], arr[i]]
+    }
   }
   return arr
-}`
+}`,
 )
 
 export const bfsQueue = attachCode(
@@ -390,7 +394,7 @@ export const bfsQueue = attachCode(
     }
   }
   return order
-}`
+}`,
 )
 
 export const gcdEuclid = attachCode(
@@ -415,7 +419,7 @@ export const gcdEuclid = attachCode(
     y = t
   }
   return x
-}`
+}`,
 )
 
 export const maxSubarrayKadane = attachCode(
@@ -441,7 +445,7 @@ export const maxSubarrayKadane = attachCode(
     best = Math.max(best, cur)
   }
   return best
-}`
+}`,
 )
 
 export const linearSearch = attachCode(
@@ -457,7 +461,7 @@ export const linearSearch = attachCode(
     if (arr[i] === target) return i
   }
   return -1
-}`
+}`,
 )
 
 export const twoSumUnsorted = attachCode(
@@ -482,7 +486,7 @@ export const twoSumUnsorted = attachCode(
     seen.set(x, i)
   }
   return [-1, -1]
-}`
+}`,
 )
 
 export const reverseString = attachCode(
@@ -492,7 +496,7 @@ export const reverseString = attachCode(
   },
   `function reverseString(s) {
   return s.split('').reverse().join('')
-}`
+}`,
 )
 
 export const isPalindrome = attachCode(
@@ -514,7 +518,7 @@ export const isPalindrome = attachCode(
     i++; j--
   }
   return true
-}`
+}`,
 )
 
 export const fastPow = attachCode(
@@ -544,7 +548,7 @@ export const fastPow = attachCode(
     n >>= 1
   }
   return ans
-}`
+}`,
 )
 
 export const lcmEuclid = attachCode(
@@ -572,7 +576,7 @@ export const lcmEuclid = attachCode(
   }
   const g = gcd(a, b)
   return (a / g) * b
-}`
+}`,
 )
 
 export const sievePrimes = attachCode(
@@ -602,7 +606,7 @@ export const sievePrimes = attachCode(
   const res = []
   for (let i = 2; i <= n; i++) if (isPrime[i]) res.push(i)
   return res
-}`
+}`,
 )
 
 export const rangeSumQueries = attachCode(
@@ -630,7 +634,7 @@ export const rangeSumQueries = attachCode(
   const pre = [0]
   for (let i = 0; i < arr.length; i++) pre.push(pre[pre.length - 1] + arr[i])
   return queries.map(([l, r]) => pre[r + 1] - pre[l])
-}`
+}`,
 )
 
 export const nextGreaterElements = attachCode(
@@ -662,7 +666,7 @@ export const nextGreaterElements = attachCode(
     st.push(i)
   }
   return res
-}`
+}`,
 )
 
 export const slidingWindowMax = attachCode(
@@ -696,7 +700,7 @@ export const slidingWindowMax = attachCode(
     if (i >= k - 1) res.push(arr[q[0]])
   }
   return res
-}`
+}`,
 )
 
 export const kmpSearch = attachCode(
@@ -705,7 +709,7 @@ export const kmpSearch = attachCode(
     if (pattern.length === 0) return 0
     const m = pattern.length
     const lps = Array(m).fill(0)
-    for (let i = 1, len = 0; i < m; ) {
+    for (let i = 1, len = 0; i < m;) {
       if (pattern[i] === pattern[len]) {
         lps[i++] = ++len
       } else if (len > 0) {
@@ -714,7 +718,7 @@ export const kmpSearch = attachCode(
         lps[i++] = 0
       }
     }
-    for (let i = 0, j = 0; i < text.length; ) {
+    for (let i = 0, j = 0; i < text.length;) {
       if (text[i] === pattern[j]) {
         i++
         j++
@@ -744,7 +748,7 @@ export const kmpSearch = attachCode(
     else i++
   }
   return -1
-}`
+}`,
 )
 
 export const topoSortKahn = attachCode(
@@ -796,7 +800,7 @@ export const topoSortKahn = attachCode(
   }
   if (order.length !== nodes.size) throw new Error('cycle')
   return order
-}`
+}`,
 )
 
 export const dijkstraShortestPath = attachCode(
@@ -855,7 +859,7 @@ export const dijkstraShortestPath = attachCode(
   }
   for (const k of Object.keys(dist)) if (!Number.isFinite(dist[k])) dist[k] = null
   return dist
-}`
+}`,
 )
 
 export const dsuComponentsCount = attachCode(
@@ -877,7 +881,9 @@ export const dsuComponentsCount = attachCode(
       let ra = find(a)
       let rb = find(b)
       if (ra === rb) return
-      if (rank[ra] < rank[rb]) ;[ra, rb] = [rb, ra]
+      if (rank[ra] < rank[rb]) {
+        ;[ra, rb] = [rb, ra]
+      }
       parent[rb] = ra
       if (rank[ra] === rank[rb]) rank[ra]++
     }
@@ -910,7 +916,7 @@ export const dsuComponentsCount = attachCode(
   const roots = new Set()
   for (let i = 0; i < n; i++) roots.add(find(i))
   return roots.size
-}`
+}`,
 )
 
 export const heapSort = attachCode(
@@ -959,7 +965,7 @@ export const heapSort = attachCode(
     siftDown(0, end)
   }
   return arr
-}`
+}`,
 )
 
 export const mergeIntervals = attachCode(
@@ -975,7 +981,7 @@ export const mergeIntervals = attachCode(
       if (L > R) throw new Error('区间要求 l<=r')
       return [L, R]
     })
-    a.sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]))
+    a.sort((x, y) => x[0] - y[0] || x[1] - y[1])
     const res = []
     for (const [l, r] of a) {
       if (!res.length || l > res[res.length - 1][1]) res.push([l, r])
@@ -991,7 +997,7 @@ export const mergeIntervals = attachCode(
     else res[res.length - 1][1] = Math.max(res[res.length - 1][1], r)
   }
   return res
-}`
+}`,
 )
 
 export const lisLength = attachCode(
@@ -1027,6 +1033,5 @@ export const lisLength = attachCode(
     tails[l] = x
   }
   return tails.length
-}`
+}`,
 )
-

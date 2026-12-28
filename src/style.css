@@ -9,14 +9,13 @@
   --accent: #7c3aed;
   --accent-bg: rgba(124, 58, 237, 0.12);
   --accent-border: rgba(124, 58, 237, 0.45);
-  --shadow:
-    rgba(0, 0, 0, 0.08) 0 10px 18px -10px, rgba(0, 0, 0, 0.04) 0 4px 8px -6px;
+  --shadow: rgba(0, 0, 0, 0.08) 0 10px 18px -10px, rgba(0, 0, 0, 0.04) 0 4px 8px -6px;
 
   --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, Consolas, monospace;
 
   font: 16px/1.5 var(--sans);
-  color-scheme: light dark;
+  color-scheme: light;
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
@@ -25,8 +24,9 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* 主题三态：无 data-theme=跟随系统；'light'/'dark'=手动指定 */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --text: #a1a1aa;
     --text-h: #f4f4f5;
     --muted: #8b8b98;
@@ -37,9 +37,24 @@
     --accent: #c084fc;
     --accent-bg: rgba(192, 132, 252, 0.14);
     --accent-border: rgba(192, 132, 252, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.45) 0 10px 18px -10px, rgba(0, 0, 0, 0.25) 0 4px 8px -6px;
+    --shadow: rgba(0, 0, 0, 0.45) 0 10px 18px -10px, rgba(0, 0, 0, 0.25) 0 4px 8px -6px;
+    color-scheme: dark;
   }
+}
+
+:root[data-theme='dark'] {
+  --text: #a1a1aa;
+  --text-h: #f4f4f5;
+  --muted: #8b8b98;
+  --bg: #0f1115;
+  --panel: #141722;
+  --border: #2a2f3d;
+  --code-bg: #101420;
+  --accent: #c084fc;
+  --accent-bg: rgba(192, 132, 252, 0.14);
+  --accent-border: rgba(192, 132, 252, 0.5);
+  --shadow: rgba(0, 0, 0, 0.45) 0 10px 18px -10px, rgba(0, 0, 0, 0.25) 0 4px 8px -6px;
+  color-scheme: dark;
 }
 
 * {
@@ -48,7 +63,8 @@
 
 body {
   margin: 0;
-  background: radial-gradient(
+  background:
+    radial-gradient(
       900px 400px at 10% -10%,
       color-mix(in srgb, var(--accent) 18%, transparent),
       transparent 65%
@@ -74,9 +90,17 @@ code {
 }
 
 .app-shell {
+  /* 先写 vh 兜底旧浏览器，再用 svh 覆盖（移动端地址栏收缩场景） */
+  min-height: 100vh;
   min-height: 100svh;
   display: flex;
   flex-direction: column;
+}
+
+html {
+  /* 移动端：点按钮不要出现双击缩放延迟/高亮闪块 */
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .topbar {
@@ -152,21 +176,70 @@ code {
   gap: 12px;
   padding: 10px;
 }
+
+/* 细滚动条：默认宽滚动条很笨重，统一换成细条、悬停高亮 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 40%, transparent) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
 @media (max-width: 980px) {
   .body {
     grid-template-columns: 1fr;
+    padding: 10px;
   }
+  /* 单栏网格项允许收缩：内容再宽也只在自己内部滚动，不把整页撑出横向滚动 */
+  .body > .sidebar,
+  .body > .main {
+    min-width: 0;
+    overflow-x: hidden;
+  }
+  /* 顶栏两行：第一行 返回+品牌，第二行 搜索+工具按钮（窄屏不挤压不溢出） */
   .topbar {
+    flex-wrap: wrap;
     padding: 10px 12px;
-    gap: 10px;
+    gap: 8px 10px;
+  }
+  .topbar__left {
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .brand__sub {
     display: none;
   }
+  .topbar__tools {
+    flex: 1 1 100%;
+  }
   .search {
-    width: 56vw;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
     border-radius: 12px;
-    padding: 9px 10px;
+    padding: 11px 12px;
+    font-size: 16px; /* ≥16px 避免 iOS 聚焦时自动放大 */
+  }
+  .iconbtn {
+    padding: 10px 12px;
   }
   .iconbtn--back {
     display: inline-flex;
@@ -181,8 +254,14 @@ code {
   }
   .sidebar,
   .main {
-    min-height: calc(100svh - 64px);
+    min-height: calc(100svh - 110px);
     border-radius: 16px;
+  }
+  .main {
+    padding: 10px;
+  }
+  .brand__title {
+    white-space: nowrap;
   }
 }
 
@@ -204,8 +283,224 @@ code {
   min-height: 52vh;
 }
 
+/* ---- 滚动行为 ----
+ * 桌面端：整页不滚动（顶栏固定），侧栏与主区各自内部滚动，互不牵连；
+ * 移动端（≤980px）：保持自然文档流滚动。放在基础规则之后以保证覆盖 min-height。 */
+@media (min-width: 981px) {
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+  }
+  .app-shell {
+    height: 100svh;
+  }
+  .body {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .sidebar,
+  .main {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-behavior: smooth;
+    /* 滚动条常驻占位：内容高度变化时不再左右晃动 */
+    scrollbar-gutter: stable;
+  }
+}
+
 .empty {
   padding: 20px;
   color: var(--muted);
 }
 
+/* ---- 顶栏右侧工具区 ---- */
+.topbar__tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.iconbtn--tool {
+  font-size: 15px;
+  padding: 8px 10px;
+}
+
+/* ---- 学习进度（侧栏） ---- */
+.progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 0;
+}
+.progress__chip {
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-h);
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.progress__chip:hover {
+  border-color: var(--accent-border);
+}
+.progress__chip--on {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+.progress__stat {
+  width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 12px 0;
+}
+
+/* ---- 详情页：进度操作区 ---- */
+.studybar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 70%, var(--code-bg));
+}
+.starbtn {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--text-h);
+}
+.starbtn--on {
+  border-color: color-mix(in srgb, #f59e0b 60%, var(--border));
+  background: color-mix(in srgb, #f59e0b 14%, var(--panel));
+}
+.mastery {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.mastery__opt {
+  border: none;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  padding: 6px 10px;
+  cursor: pointer;
+  border-right: 1px solid var(--border);
+}
+.mastery__opt:last-child {
+  border-right: none;
+}
+.mastery__opt--on {
+  background: var(--accent-bg);
+  color: var(--text-h);
+}
+.studybar__spacer {
+  flex: 1;
+}
+
+/* ---- 自测模式 ---- */
+.quizbanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-bg);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--text-h);
+}
+.blur-when-quiz {
+  filter: blur(7px);
+  transition: filter 0.15s ease;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* ---- 代码高亮（highlight.js 主题基调与站点一致） ---- */
+.code__pre code.hljs {
+  padding: 0;
+  background: transparent;
+}
+:root {
+  --hl-str: #0f7b3c;
+  --hl-num: #b45309;
+  --hl-com: #9aa0a6;
+  --hl-fn: #1d4ed8;
+  --hl-type: #0e7490;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --hl-str: #4ade80;
+    --hl-num: #fbbf24;
+    --hl-com: #71717a;
+    --hl-fn: #93c5fd;
+    --hl-type: #67e8f9;
+  }
+}
+:root[data-theme='dark'] {
+  --hl-str: #4ade80;
+  --hl-num: #fbbf24;
+  --hl-com: #71717a;
+  --hl-fn: #93c5fd;
+  --hl-type: #67e8f9;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-doctag,
+.hljs-strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-symbol,
+.hljs-addition {
+  color: var(--hl-str);
+}
+.hljs-number,
+.hljs-meta,
+.hljs-link {
+  color: var(--hl-num);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-deletion {
+  color: var(--hl-com);
+  font-style: italic;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-selector-id {
+  color: var(--hl-fn);
+}
+.hljs-built_in,
+.hljs-title.class_,
+.hljs-type,
+.hljs-class {
+  color: var(--hl-type);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-name,
+.hljs-variable,
+.hljs-template-variable {
+  color: var(--hl-num);
+}
+
+/* 复制按钮反馈 */
+.code__btn--ok {
+  border-color: color-mix(in srgb, #22c55e 60%, var(--border));
+  color: color-mix(in srgb, #16a34a 80%, var(--text-h));
+}

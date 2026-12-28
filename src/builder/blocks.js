@@ -1,5 +1,5 @@
 // 积木定义与工具箱：原子积木集
-// 理念：不提供“成品算法积木”，只给最基础的原子操作（变量/循环/判断/数组索引读写/交换/打印），
+// 理念：不提供“成品算法积木”，只给最基础的原子操作（变量/循环/判断/数组索引读写/交换/输出），
 // 让用户自己把算法的逻辑搭出来——搭的过程就是理解算法的过程。
 // 标准积木（variables/controls/math/logic/lists）由 'blockly/blocks' 提供，代码生成器内置。
 import * as Blockly from 'blockly/core'
@@ -15,8 +15,8 @@ const BASE_DEFS = [
     message0: '数组 [ %1 ]',
     args0: [{ type: 'field_input', name: 'VALUES', text: '1,2,3' }],
     output: 'Array',
-    colour: '#0ea5e9',
-    tooltip: '创建一个数组：用逗号分隔的数字，例如 1,2,3（点击积木直接改）',
+    style: 'list_blocks',
+    tooltip: '做一个数组：把数字用逗号隔开，比如 1,2,3（点一下积木就能改）',
   },
   {
     type: 'pb_swap',
@@ -28,17 +28,17 @@ const BASE_DEFS = [
     ],
     previousStatement: null,
     nextStatement: null,
-    colour: '#0ea5e9',
-    tooltip: '借助临时变量交换数组里两个位置的值（排序算法的基本动作）',
+    style: 'list_blocks',
+    tooltip: '交换数组里两个位置的值（排序时最常用的小动作）',
   },
   {
     type: 'pb_print',
-    message0: '打印 %1',
+    message0: '输出 %1',
     args0: [{ type: 'input_value', name: 'TEXT' }],
     previousStatement: null,
     nextStatement: null,
-    colour: '#10b981',
-    tooltip: '把内容输出到右边的“运行结果”面板',
+    style: 'text_blocks',
+    tooltip: '把结果显示到右边的「运行结果」里，看看算得对不对',
   },
 ]
 
@@ -46,7 +46,65 @@ export function initBlocks() {
   if (initialized) return
   initialized = true
 
-  Blockly.defineBlocksWithJsonArray(BASE_DEFS)
+  // 开发时 HMR 会重新执行本模块；已定义过的积木不再重复定义（否则 Blockly 会刷警告）
+  if (!Blockly.Blocks['pb_array']) Blockly.defineBlocksWithJsonArray(BASE_DEFS)
+
+  // 把 Blockly 默认偏教材腔的文案，换成孩子一眼能懂的说法（只改显示文字，不改生成逻辑）
+  Object.assign(Blockly.Msg, {
+    CONTROLS_REPEAT_INPUT_DO: '就做',
+    CONTROLS_WHILEUNTIL_OPERATOR_WHILE: '条件成立就重复',
+    CONTROLS_WHILEUNTIL_OPERATOR_UNTIL: '重复到条件成立',
+    CONTROLS_FOR_TITLE: '让 %1 从 %2 数到 %3，每次加 %4',
+    CONTROLS_FOREACH_TITLE: '对数组 %2 里的每一项 %1',
+    CONTROLS_IF_MSG_THEN: '就做',
+    CONTROLS_IF_MSG_ELSE: '不然就做',
+    CONTROLS_IF_MSG_ELSEIF: '不然如果',
+    CONTROLS_REPEAT_TOOLTIP: '把里面的积木重复做指定的次数',
+    CONTROLS_WHILEUNTIL_TOOLTIP_WHILE: '只要条件成立，就一直重复做里面的积木',
+    CONTROLS_WHILEUNTIL_TOOLTIP_UNTIL: '一直重复做，直到条件成立才停下',
+    CONTROLS_FOR_TOOLTIP: '让变量从开始数一路数到结束数，每数一次就做一遍',
+    CONTROLS_FOREACH_TOOLTIP: '把数组里的每一项挨个拿出来，做一遍里面的积木',
+    CONTROLS_IF_TOOLTIP_1: '如果条件成立，就做里面的积木',
+    CONTROLS_IF_TOOLTIP_2: '如果条件成立就做第一段，不然就做第二段',
+    VARIABLES_DEFAULT_NAME: '小盒子',
+    VARIABLES_SET: '让 %1 变成 %2',
+    VARIABLES_SET_TOOLTIP: '把右边算出的值，装进变量小盒子里',
+    VARIABLES_GET_TOOLTIP: '把变量小盒子里的值拿出来用',
+    LISTS_INLIST: '在数组里',
+    LISTS_GET_INDEX_INPUT_IN_LIST: '从',
+    LISTS_SET_INDEX_INPUT_IN_LIST: '把',
+    LISTS_GET_INDEX_GET: '取出',
+    LISTS_SET_INDEX_SET: '换成',
+    LISTS_SET_INDEX_INPUT_TO: '为',
+    LISTS_LENGTH_TITLE: '%1 里有几项',
+    LISTS_LENGTH_TOOLTIP: '数一数数组里有几项',
+    LISTS_CREATE_WITH_INPUT_WITH: '新数组，里面放：',
+    LISTS_CREATE_WITH_TOOLTIP: '把几个数装进一个新数组',
+    LOGIC_NEGATE_TITLE: '不是 %1',
+    LOGIC_NEGATE_TOOLTIP: '「对」变成「错」，「错」变成「对」',
+    LOGIC_OPERATION_OR: '或者',
+    LOGIC_OPERATION_TOOLTIP_AND: '两边都对，结果才算对',
+    LOGIC_OPERATION_TOOLTIP_OR: '只要有一边对，结果就算对',
+    LOGIC_BOOLEAN_TRUE: '对',
+    LOGIC_BOOLEAN_FALSE: '错',
+    LOGIC_BOOLEAN_TOOLTIP: '「对」或「错」，用来做判断',
+    MATH_MODULO_TOOLTIP: '算出除法除完后剩下的余数',
+    MATH_ROUND_OPERATOR_ROUNDDOWN: '向下取整',
+    MATH_ROUND_OPERATOR_ROUNDUP: '向上取整',
+    MATH_ROUND_TOOLTIP: '把小数变成整数',
+    TEXT_PRINT_TOOLTIP: '把内容输出到右边的「运行结果」面板',
+  })
+
+  // Blockly 默认把中文变量名转成 _E6_95_B0... 的转义形式（encodeURI 再替换）。
+  // 其实 JS 允许用 Unicode 字母做变量名，这里放开：中文变量名直接输出，生成的代码更好读。
+  if (Blockly.Names && !Blockly.Names.prototype.__pbUnicodeNames) {
+    const origSafeName = Blockly.Names.prototype.safeName
+    Blockly.Names.prototype.safeName = function (name) {
+      if (name && /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(name)) return name
+      return origSafeName.call(this, name)
+    }
+    Blockly.Names.prototype.__pbUnicodeNames = true
+  }
 
   // 数组字面量：数字原样输出，非数字按字符串处理
   javascriptGenerator.forBlock['pb_array'] = (block, gen) => {
@@ -78,69 +136,129 @@ export function initBlocks() {
     'if(--__loopLimit__ < 0) throw new Error("循环步数超限，已自动停止（检查循环条件是否收敛）");\n'
 }
 
-// ---- 工具箱：全部是原子积木，算法由用户自己搭 ----
+// ---- 工具箱：按“孩子想做什么”分区，每区配一句大白话说明 ----
+export const TOOLBOX_GROUPS = [
+  {
+    name: '🔁 重复做',
+    style: 'loop_category',
+    hint: '让一段积木重复做好多遍，不用一块块抄',
+    blocks: ['controls_repeat_ext', 'controls_for', 'controls_whileUntil', 'controls_forEach'],
+  },
+  {
+    name: '🤔 做选择',
+    style: 'logic_category',
+    hint: '如果条件成立就做，不成立就走「不然」',
+    blocks: ['controls_if'],
+  },
+  {
+    name: '📦 变量盒',
+    style: 'variable_category',
+    custom: 'VARIABLE',
+    hint: '给数据起个名字装进小盒子，随时拿来用或换新值',
+  },
+  {
+    name: '🧺 数组篮',
+    style: 'list_category',
+    hint: '把一串数字放进篮子：按位置取、放、交换，还能数有几项',
+    blocks: ['pb_array', 'lists_length', 'lists_getIndex', 'lists_setIndex', 'pb_swap', 'lists_create_with'],
+  },
+  {
+    name: '🔢 算一算',
+    style: 'math_category',
+    hint: '加减乘除、取余数和取整，都靠它来算数字',
+    blocks: ['math_number', 'math_arithmetic', 'math_modulo', 'math_round'],
+  },
+  {
+    name: '⚖️ 比一比',
+    style: 'logic_category',
+    hint: '比大小、判断对错，还能拼出「并且 / 或者 / 不是」',
+    blocks: ['logic_compare', 'logic_operation', 'logic_boolean', 'logic_negate'],
+  },
+  {
+    name: '📢 输出',
+    style: 'text_category',
+    hint: '把结果输出到右边的「运行结果」，或者写一段文字',
+    blocks: ['pb_print', 'text'],
+  },
+]
+
+export const TOOLBOX_HINTS = Object.fromEntries(TOOLBOX_GROUPS.map((g) => [g.name, g.hint]))
+export const DEFAULT_TOOLBOX_HINT = '👆 点左边分类挑积木，拖到画布上拼起来；不会搭可以先点「🍬 示例」看一遍'
+
 export function buildToolbox() {
   return {
     kind: 'categoryToolbox',
-    contents: [
-      { kind: 'category', name: '控制', categorystyle: 'loop_category', contents: [
-        { kind: 'block', type: 'controls_repeat_ext' },
-        { kind: 'block', type: 'controls_whileUntil' },
-        { kind: 'block', type: 'controls_for' },
-        { kind: 'block', type: 'controls_forEach' },
-        { kind: 'block', type: 'controls_if' },
-      ] },
-      { kind: 'category', name: '变量', custom: 'VARIABLE' },
-      { kind: 'category', name: '数组', categorystyle: 'list_category', contents: [
-        { kind: 'block', type: 'pb_array' },
-        { kind: 'block', type: 'lists_create_with' },
-        { kind: 'block', type: 'lists_length' },
-        { kind: 'block', type: 'lists_getIndex' },
-        { kind: 'block', type: 'lists_setIndex' },
-        { kind: 'block', type: 'pb_swap' },
-      ] },
-      { kind: 'category', name: '数学与逻辑', categorystyle: 'math_category', contents: [
-        { kind: 'block', type: 'math_number' },
-        { kind: 'block', type: 'math_arithmetic' },
-        { kind: 'block', type: 'math_modulo' },
-        { kind: 'block', type: 'math_round' },
-        { kind: 'block', type: 'logic_compare' },
-        { kind: 'block', type: 'logic_operation' },
-        { kind: 'block', type: 'logic_boolean' },
-        { kind: 'block', type: 'logic_negate' },
-      ] },
-      { kind: 'category', name: '文本与输出', categorystyle: 'text_category', contents: [
-        { kind: 'block', type: 'text' },
-        { kind: 'block', type: 'pb_print' },
-      ] },
-    ],
+    contents: TOOLBOX_GROUPS.map((g) =>
+      g.custom
+        ? { kind: 'category', name: g.name, categorystyle: g.style, custom: g.custom }
+        : {
+            kind: 'category',
+            name: g.name,
+            categorystyle: g.style,
+            contents: g.blocks.map((type) => ({ kind: 'block', type })),
+          },
+    ),
   }
 }
 
-// ---- 主题（跟随站点浅/深色） ----
+// ---- 主题（跟随站点浅/深色）：奶油马卡龙色系，低饱和、暖呼呼的 ----
+// Blockly 的 zelos 渲染器里：colourPrimary = 积木填充色，colourTertiary = 描边色，
+// colourSecondary = 阴影/拖动时的颜色。文字统一在 CSS 里改成暖棕色。
+const BLOCK_STYLES = {
+  loop_blocks: { colourPrimary: '#CBEBD4', colourSecondary: '#B4E0C0', colourTertiary: '#8DC49F' },
+  logic_blocks: { colourPrimary: '#E6D8F8', colourSecondary: '#D3BFEF', colourTertiary: '#B198D8' },
+  math_blocks: { colourPrimary: '#FDEBC3', colourSecondary: '#F9DD9E', colourTertiary: '#DFBB74' },
+  variable_blocks: { colourPrimary: '#FBD5DE', colourSecondary: '#F6BDCC', colourTertiary: '#E19AAD' },
+  variable_dynamic_blocks: { colourPrimary: '#FBD5DE', colourSecondary: '#F6BDCC', colourTertiary: '#E19AAD' },
+  list_blocks: { colourPrimary: '#D2E8FB', colourSecondary: '#B9D9F3', colourTertiary: '#8FBDE0' },
+  text_blocks: { colourPrimary: '#FFDFC6', colourSecondary: '#FCC7A7', colourTertiary: '#E5A07B' },
+  procedure_blocks: { colourPrimary: '#E9E2DA', colourSecondary: '#D6CCC1', colourTertiary: '#BBAEA0' },
+  colour_blocks: { colourPrimary: '#F9D5D2', colourSecondary: '#F2BEBB', colourTertiary: '#DD9E99' },
+  hat_blocks: { colourPrimary: '#CBEBD4', colourSecondary: '#B4E0C0', colourTertiary: '#8DC49F' },
+}
+
+const CATEGORY_STYLES = {
+  loop_category: { colour: '#B9E3C6' },
+  variable_category: { colour: '#F7C3D0' },
+  variable_dynamic_category: { colour: '#F7C3D0' },
+  list_category: { colour: '#C1DFF7' },
+  math_category: { colour: '#FAE0A5' },
+  logic_category: { colour: '#DAC8F2' },
+  text_category: { colour: '#FBC7A5' },
+  procedure_category: { colour: '#DDD5CC' },
+  colour_category: { colour: '#F6CBC8' },
+}
+
 const COMPONENT = {
   light: {
-    workspaceBackgroundColour: '#f4f3ec',
-    toolboxBackgroundColour: '#ffffff',
-    toolboxForegroundColour: '#3f3a45',
-    flyoutBackgroundColour: '#ffffff',
-    flyoutForegroundColour: '#3f3a45',
+    workspaceBackgroundColour: '#FFFBF4',
+    toolboxBackgroundColour: '#FFF8EE',
+    toolboxForegroundColour: '#6E584A',
+    flyoutBackgroundColour: '#FFF9F1',
+    flyoutForegroundColour: '#6E584A',
     flyoutOpacity: 1,
-    scrollbarColour: '#c9c4d4',
-    insertionMarkerColour: '#7c3aed',
-    insertionMarkerOpacity: 0.4,
+    scrollbarColour: '#E2CBB5',
+    scrollbarOpacity: 0.8,
+    insertionMarkerColour: '#F29A80',
+    insertionMarkerOpacity: 0.45,
   },
   dark: {
-    workspaceBackgroundColour: '#101420',
-    toolboxBackgroundColour: '#141722',
-    toolboxForegroundColour: '#d8d3e0',
-    flyoutBackgroundColour: '#141722',
-    flyoutForegroundColour: '#d8d3e0',
+    workspaceBackgroundColour: '#221C19',
+    toolboxBackgroundColour: '#2B2320',
+    toolboxForegroundColour: '#F0E2D4',
+    flyoutBackgroundColour: '#2F2724',
+    flyoutForegroundColour: '#F0E2D4',
     flyoutOpacity: 1,
-    scrollbarColour: '#2a2f3d',
-    insertionMarkerColour: '#c084fc',
-    insertionMarkerOpacity: 0.4,
+    scrollbarColour: '#5C4A41',
+    scrollbarOpacity: 0.8,
+    insertionMarkerColour: '#FFA68D',
+    insertionMarkerOpacity: 0.45,
   },
+}
+
+const FONT_STYLE = {
+  family: "'Nunito', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+  weight: '600',
 }
 
 let themeCache = {}
@@ -149,7 +267,10 @@ export function builderTheme(mode) {
   if (!themeCache[key]) {
     themeCache[key] = Blockly.Theme.defineTheme(`pb_${key}`, {
       base: Blockly.Themes.Classic,
+      blockStyles: BLOCK_STYLES,
+      categoryStyles: CATEGORY_STYLES,
       componentStyles: COMPONENT[key],
+      fontStyle: FONT_STYLE,
     })
   }
   return themeCache[key]
@@ -347,7 +468,7 @@ export const EXAMPLES = [
           round.setFieldValue('ROUNDDOWN', 'OP')
           val(
             round,
-            'VALUE',
+            'NUM',
             mathOp(
               ws,
               'c7b',
@@ -363,7 +484,7 @@ export const EXAMPLES = [
       const ifElseJson = {
         type: 'controls_if',
         id: 'c8',
-        extraState: { elseCount: 1 },
+        extraState: { hasElse: true },
         inputs: {
           IF0: {
             block: {
@@ -383,16 +504,16 @@ export const EXAMPLES = [
                           id: 'c8am',
                           fields: { OP: 'ADD' },
                           inputs: {
-                            A: { block: { type: 'variables_get', id: 'c8ai', fields: { VAR: 'mid' } } },
+                            A: { block: { type: 'variables_get', id: 'c8ai', fields: { VAR: { id: V['mid'] } } } },
                             B: { block: { type: 'math_number', id: 'c8an', fields: { NUM: 1 } } },
                           },
                         },
                       },
-                      VALUE: { block: { type: 'variables_get', id: 'c8al', fields: { VAR: '数组' } } },
+                      VALUE: { block: { type: 'variables_get', id: 'c8al', fields: { VAR: { id: V['数组'] } } } },
                     },
                   },
                 },
-                B: { block: { type: 'variables_get', id: 'c8b', fields: { VAR: '目标' } } },
+                B: { block: { type: 'variables_get', id: 'c8b', fields: { VAR: { id: V['目标'] } } } },
               },
             },
           },
@@ -400,15 +521,15 @@ export const EXAMPLES = [
             block: {
               type: 'variables_set',
               id: 'c8d',
-              fields: { VAR: '位置' },
-              inputs: { VALUE: { block: { type: 'variables_get', id: 'c8e', fields: { VAR: 'mid' } } } },
+              fields: { VAR: { id: V['位置'] } },
+              inputs: { VALUE: { block: { type: 'variables_get', id: 'c8e', fields: { VAR: { id: V['mid'] } } } } },
             },
           },
           ELSE: {
             block: {
               type: 'controls_if',
               id: 'c9',
-              extraState: { elseCount: 1 },
+              extraState: { hasElse: true },
               inputs: {
                 IF0: {
                   block: {
@@ -428,16 +549,16 @@ export const EXAMPLES = [
                                 id: 'c9am',
                                 fields: { OP: 'ADD' },
                                 inputs: {
-                                  A: { block: { type: 'variables_get', id: 'c9ai', fields: { VAR: 'mid' } } },
+                                  A: { block: { type: 'variables_get', id: 'c9ai', fields: { VAR: { id: V['mid'] } } } },
                                   B: { block: { type: 'math_number', id: 'c9an', fields: { NUM: 1 } } },
                                 },
                               },
                             },
-                            VALUE: { block: { type: 'variables_get', id: 'c9al', fields: { VAR: '数组' } } },
+                            VALUE: { block: { type: 'variables_get', id: 'c9al', fields: { VAR: { id: V['数组'] } } } },
                           },
                         },
                       },
-                      B: { block: { type: 'variables_get', id: 'c9b', fields: { VAR: '目标' } } },
+                      B: { block: { type: 'variables_get', id: 'c9b', fields: { VAR: { id: V['目标'] } } } },
                     },
                   },
                 },
@@ -445,7 +566,7 @@ export const EXAMPLES = [
                   block: {
                     type: 'variables_set',
                     id: 'c9d',
-                    fields: { VAR: 'low' },
+                    fields: { VAR: { id: V['low'] } },
                     inputs: {
                       VALUE: {
                         block: {
@@ -453,7 +574,7 @@ export const EXAMPLES = [
                           id: 'c9e',
                           fields: { OP: 'ADD' },
                           inputs: {
-                            A: { block: { type: 'variables_get', id: 'c9ea', fields: { VAR: 'mid' } } },
+                            A: { block: { type: 'variables_get', id: 'c9ea', fields: { VAR: { id: V['mid'] } } } },
                             B: { block: { type: 'math_number', id: 'c9eb', fields: { NUM: 1 } } },
                           },
                         },
@@ -465,7 +586,7 @@ export const EXAMPLES = [
                   block: {
                     type: 'variables_set',
                     id: 'c9f',
-                    fields: { VAR: 'high' },
+                    fields: { VAR: { id: V['high'] } },
                     inputs: {
                       VALUE: {
                         block: {
@@ -473,7 +594,7 @@ export const EXAMPLES = [
                           id: 'c9g',
                           fields: { OP: 'MINUS' },
                           inputs: {
-                            A: { block: { type: 'variables_get', id: 'c9ga', fields: { VAR: 'mid' } } },
+                            A: { block: { type: 'variables_get', id: 'c9ga', fields: { VAR: { id: V['mid'] } } } },
                             B: { block: { type: 'math_number', id: 'c9gb', fields: { NUM: 1 } } },
                           },
                         },

@@ -1,10 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as Blockly from 'blockly/core'
 import { javascriptGenerator } from 'blockly/javascript'
 import * as zhHans from 'blockly/msg/zh-hans'
-import { EXAMPLES, builderTheme, buildToolbox, initBlocks } from './blocks'
+import { DEFAULT_TOOLBOX_HINT, EXAMPLES, TOOLBOX_HINTS, builderTheme, buildToolbox, initBlocks } from './blocks'
 import { runGenerated } from './runner'
 import { useTheme } from '../composables/useTheme'
 import CodeBlock from '../components/CodeBlock.vue'
@@ -19,17 +19,20 @@ const wsDiv = ref(null)
 const jsCode = ref('')
 const runResult = ref(null) // { ok, logs, error }
 const hasBlocks = ref(false)
+const toolboxHint = ref(DEFAULT_TOOLBOX_HINT)
 let ws = null
 let resizeObserver = null
 let regenTimer = null
+let fitTimer = null
 let mediaQuery = null
 
-const effectiveMode = computed(() => {
+// 实时读取当前应使用的主题（'auto' 时每次现查系统设置，系统切换深浅色也能跟上）
+const currentMode = () => {
   if (theme.value === 'auto') {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   }
   return theme.value
-})
+}
 
 const regen = () => {
   if (!ws) return
@@ -42,22 +45,60 @@ const onRegenSoon = () => {
   regenTimer = setTimeout(regen, 250)
 }
 
+// 点开左边某个分类时，在画布下方显示这个分类“是干什么的”（孩子也能秒懂）
+const onWorkspaceEvent = (e) => {
+  if (e.type === Blockly.Events.TOOLBOX_ITEM_SELECT) {
+    toolboxHint.value = TOOLBOX_HINTS[e.newItem] || DEFAULT_TOOLBOX_HINT
+  }
+  onRegenSoon()
+}
+
 const applyTheme = () => {
-  ws?.setTheme(builderTheme(effectiveMode.value))
+  ws?.setTheme(builderTheme(currentMode()))
+}
+
+// 把画布缩放到刚好能看见全部积木（加载示例 / 画布尺寸变化后调用，避免积木跑到视野外）
+const fitView = () => {
+  if (!ws || !ws.getAllBlocks(false).length) return
+  try {
+    ws.zoomToFit()
+    // zoomToFit 刚好撑满视口，滚动条一出现就会盖住底部/右侧积木——再往里收一点，留出呼吸感
+    ws.setScale(ws.getScale() * 0.92)
+    ws.scrollCenter()
+  } catch {
+    /* 画布还没就绪时忽略 */
+  }
+}
+const scheduleFit = () => {
+  clearTimeout(fitTimer)
+  fitTimer = setTimeout(fitView, 80)
 }
 
 onMounted(() => {
   ws = Blockly.inject(wsDiv.value, {
     toolbox: buildToolbox(),
-    theme: builderTheme(effectiveMode.value),
+    theme: builderTheme(currentMode()),
     renderer: 'zelos', // 圆润厚实的 Scratch 风格积木
-    zoom: { controls: true, wheel: true, startScale: 0.9, minScale: 0.5, maxScale: 1.6 },
-    move: { scrollbars: true, drag: true, wheel: true },
-    trashcan: true,
-    grid: { spacing: 25, length: 3, snapping: true },
+    // 用本地打包的图标资源，别去拉 Blockly 官方远程 sprites（国内经常加载失败，变成一串破图绿蓝块）
+    media: `${import.meta.env.BASE_URL}blockly-media/`,
+    // 默认的灰色缩放/垃圾桶控件不用了，换成右下角我们自己做的奶油风小按钮
+    zoom: { controls: false, wheel: true, startScale: 0.9, minScale: 0.35, maxScale: 1.6 },
+    move: { scrollbars: false, drag: true, wheel: true },
+    trashcan: false,
+    grid: {
+      spacing: 24,
+      length: 2,
+      colour: currentMode() === 'dark' ? '#3A302B' : '#EADBCB',
+      snap: true,
+    },
   })
-  ws.addChangeListener(onRegenSoon)
-  resizeObserver = new ResizeObserver(() => Blockly.svgResize(ws))
+  ws.addChangeListener(onWorkspaceEvent)
+  resizeObserver = new ResizeObserver(() => {
+    if (!ws) return
+    Blockly.svgResize(ws)
+    // 窗口/布局尺寸变化（含桌面↔窄屏切换）后把积木重新拉回视野，别让它们漂到看不见的地方
+    if (ws.getAllBlocks(false).length) scheduleFit()
+  })
   resizeObserver.observe(wsDiv.value)
   mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
   mediaQuery.addEventListener('change', applyTheme)
@@ -67,13 +108,14 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTimeout(regenTimer)
+  clearTimeout(fitTimer)
   mediaQuery?.removeEventListener('change', applyTheme)
   resizeObserver?.disconnect()
   ws?.dispose()
   ws = null
 })
 
-watch(effectiveMode, applyTheme)
+watch(theme, applyTheme)
 
 const loadExample = (idx) => {
   const ex = EXAMPLES[idx]
@@ -83,6 +125,7 @@ const loadExample = (idx) => {
     ex.build(ws)
     regen()
     runResult.value = null
+    scheduleFit()
   } catch (e) {
     runResult.value = { ok: false, logs: [], error: `示例加载失败：${e?.message ?? e}` }
   }
@@ -92,6 +135,16 @@ const clearCanvas = () => {
   ws?.clear()
   regen()
   runResult.value = null
+}
+
+// 画布右下角自带的缩放小按钮：dir=1 放大，dir=-1 缩小
+const zoomCanvas = (dir) => {
+  if (!ws) return
+  try {
+    ws.zoomCenter(dir)
+  } catch {
+    /* 画布还没就绪时忽略 */
+  }
 }
 
 const run = () => {
@@ -106,53 +159,81 @@ const run = () => {
 <template>
   <div class="builder">
     <header class="builder__bar">
-      <button
-        class="iconbtn iconbtn--back"
-        type="button"
-        aria-label="返回复习"
-        @click="router.push('/algo-review/')"
-      >
+      <button class="builder__back" type="button" aria-label="返回复习" title="返回复习" @click="router.push('/')">
         ←
       </button>
-      <div class="builder__title">🧩 积木编程</div>
+      <div class="builder__brand">
+        <div class="builder__title">🧩 积木编程</div>
+        <div class="builder__sub">拖一拖、拼一拼，把算法搭出来 ✨</div>
+      </div>
       <div class="builder__spacer"></div>
       <div class="builder__examples">
+        <span class="builder__examplesLabel">🍬 示例</span>
         <button v-for="(ex, i) in EXAMPLES" :key="ex.name" class="btn2" type="button" @click="loadExample(i)">
-          {{ ex.name }}
+          {{ ex.name.replace(/^示例：/, '') }}
         </button>
       </div>
-      <button class="btn2" type="button" @click="clearCanvas">清空</button>
+      <button class="btn2" type="button" :disabled="!hasBlocks" @click="fitView">✨ 适应画布</button>
+      <button class="btn2" type="button" @click="clearCanvas">🧹 清空</button>
       <button class="builder__run" type="button" @click="run">▶ 运行</button>
     </header>
 
     <div class="builder__main">
       <div class="builder__wscol">
-        <div ref="wsDiv" class="builder__ws"></div>
+        <div class="builder__wsbox">
+          <div ref="wsDiv" class="builder__ws"></div>
+          <div v-if="!hasBlocks" class="builder__emptyhint">
+            <div class="builder__emptyhintCard">
+              <div class="builder__emptyhintEmoji">🧸</div>
+              <div class="builder__emptyhintTitle">从左侧「积木盒」拖积木到这里</div>
+              <div class="builder__emptyhintSub">或点上方「🍬 示例」一键载入一个搭好的算法</div>
+            </div>
+          </div>
+          <div class="builder__zoombar" role="group" aria-label="画布缩放">
+            <button class="zoombtn" type="button" title="缩小画布" aria-label="缩小画布" @click="zoomCanvas(-1)">−</button>
+            <button class="zoombtn" type="button" title="放大画布" aria-label="放大画布" @click="zoomCanvas(1)">+</button>
+            <button
+              class="zoombtn zoombtn--fit"
+              type="button"
+              title="适应画布：把积木拉回视野"
+              aria-label="适应画布"
+              :disabled="!hasBlocks"
+              @click="fitView"
+            >
+              🎯
+            </button>
+          </div>
+        </div>
+        <div class="builder__hint" aria-live="polite">
+          <span class="builder__hintIcon">💡</span>
+          <span>{{ toolboxHint }}</span>
+        </div>
       </div>
 
       <aside class="builder__panel">
         <section class="panelcard">
-          <div class="panelcard__title">生成的 JavaScript</div>
+          <div class="panelcard__title">📝 生成的 JavaScript</div>
           <CodeBlock :code="jsCode || '// 从左侧拖积木到这里，代码会实时生成'" />
         </section>
 
         <section class="panelcard">
-          <div class="panelcard__title">运行结果</div>
-          <div v-if="!runResult" class="panelhint">点右上角「▶ 运行」看输出。</div>
+          <div class="panelcard__title">🍭 运行结果</div>
+          <div v-if="!runResult" class="panelhint">🌱 还没运行哦～点右上角「▶ 运行」看看结果吧</div>
           <div v-else-if="runResult.error" class="panelerror">{{ runResult.error }}</div>
           <pre
             v-else
             class="panelout"
-          ><code>{{ runResult.logs.length ? runResult.logs.join('\n') : '（运行成功，没有打印内容）' }}</code></pre>
+          ><code>{{ runResult.logs.length ? runResult.logs.join('\n') : '（✨ 运行成功，没有输出内容）' }}</code></pre>
         </section>
 
         <section class="panelcard panelcard--muted">
-          <div class="panelcard__title">怎么玩</div>
+          <div class="panelcard__title">💡 怎么玩</div>
           <ul class="paneltips">
-            <li>这里没有现成的算法块——用「控制 + 数组 + 数学逻辑」的原语自己把算法搭出来</li>
+            <li>左边已经按「重复做 / 做选择 / 变量盒 / 数组篮 / 算一算 / 比一比 / 输出」分好类，点开就能看到它是干什么的</li>
+            <li>这里没有现成的算法块——用这些基础积木自己把算法一步步搭出来，搭的过程就是理解算法的过程</li>
             <li>先载入一个示例（如冒泡排序：双重循环 + 比较 + 交换），看懂每块的作用再改它</li>
-            <li>搭完套上「打印」积木，点「▶ 运行」验证你搭的算法对不对</li>
-            <li>手机上建议横屏或回桌面体验拖拽</li>
+            <li>搭完接上「📢 输出」积木，点「▶ 运行」验证你搭的算法对不对</li>
+            <li>画布可拖空白处平移、滚轮缩放；积木跑偏了点「✨ 适应画布」拉回来</li>
           </ul>
         </section>
       </aside>
@@ -161,27 +242,153 @@ const run = () => {
 </template>
 
 <style scoped>
+/* ===== 奶油暖色主题：只作用于积木页，不影响复习页 ===== */
 .builder {
+  --bg: #FFF9F0;
+  --panel: #FFFEFA;
+  --text: #6E5A4C;
+  --text-h: #43322A;
+  --muted: #927C6B;
+  --border: #F1E1D0;
+  --code-bg: #FFF8ED;
+  --accent: #EE8D73;
+  --accent-bg: rgba(238, 141, 115, 0.13);
+  --accent-border: rgba(238, 141, 115, 0.42);
+  --shadow: 0 16px 32px -22px rgba(186, 122, 86, 0.35), 0 6px 14px -10px rgba(186, 122, 86, 0.16);
+  --hl-str: #5E9E74;
+  --hl-num: #C97F4C;
+  --hl-com: #B4A292;
+  --hl-fn: #D6745E;
+  --hl-type: #3E9C9C;
+
   height: 100vh;
   height: 100svh;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
   color: var(--text);
+  background:
+    radial-gradient(760px 380px at 6% -8%, #FFEAD8 0%, transparent 62%),
+    radial-gradient(720px 400px at 98% 106%, #E7F5EA 0%, transparent 58%),
+    var(--bg);
+  font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
 }
+
+/* 深色模式：暖可可色（跟随系统或手动切换） */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .builder {
+    --bg: #1F1917;
+    --panel: #2B2320;
+    --text: #D7C7B9;
+    --text-h: #FBF0E3;
+    --muted: #A79485;
+    --border: #42342D;
+    --code-bg: #1C1614;
+    --accent: #FFA78D;
+    --accent-bg: rgba(255, 167, 141, 0.14);
+    --accent-border: rgba(255, 167, 141, 0.45);
+    --shadow: 0 16px 32px -22px rgba(0, 0, 0, 0.6), 0 6px 14px -10px rgba(0, 0, 0, 0.35);
+    --hl-str: #8FD6A2;
+    --hl-num: #F3C27C;
+    --hl-com: #8E7E74;
+    --hl-fn: #FFB39B;
+    --hl-type: #8AD4D4;
+    background:
+      radial-gradient(760px 380px at 6% -8%, #33241E 0%, transparent 62%),
+      radial-gradient(720px 400px at 98% 106%, #23302A 0%, transparent 58%),
+      var(--bg);
+  }
+}
+:root[data-theme='dark'] .builder {
+  --bg: #1F1917;
+  --panel: #2B2320;
+  --text: #D7C7B9;
+  --text-h: #FBF0E3;
+  --muted: #A79485;
+  --border: #42342D;
+  --code-bg: #1C1614;
+  --accent: #FFA78D;
+  --accent-bg: rgba(255, 167, 141, 0.14);
+  --accent-border: rgba(255, 167, 141, 0.45);
+  --shadow: 0 16px 32px -22px rgba(0, 0, 0, 0.6), 0 6px 14px -10px rgba(0, 0, 0, 0.35);
+  --hl-str: #8FD6A2;
+  --hl-num: #F3C27C;
+  --hl-com: #8E7E74;
+  --hl-fn: #FFB39B;
+  --hl-type: #8AD4D4;
+  background:
+    radial-gradient(760px 380px at 6% -8%, #33241E 0%, transparent 62%),
+    radial-gradient(720px 400px at 98% 106%, #23302A 0%, transparent 58%),
+    var(--bg);
+}
+/* 避免手机端回弹时露出复习页的紫调底色 */
+:global(html:has(.builder)),
+:global(body:has(.builder)) {
+  background-color: #FFF9F0;
+  background-image: none;
+}
+@media (prefers-color-scheme: dark) {
+  :global(html:not([data-theme='light']):has(.builder)),
+  :global(body:not([data-theme='light']):has(.builder)) {
+    background-color: #1F1917;
+    background-image: none;
+  }
+}
+:global(html[data-theme='dark']:has(.builder)),
+:global(body[data-theme='dark']:has(.builder)) {
+  background-color: #1F1917;
+  background-image: none;
+}
+
+/* ===== 顶栏 ===== */
 .builder__bar {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  backdrop-filter: blur(10px);
+  padding: 10px 16px;
+  border-bottom: 1.5px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  backdrop-filter: blur(12px);
   flex-wrap: wrap;
+  z-index: 2;
+}
+.builder__back {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  background: var(--panel);
+  color: var(--text-h);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 0 rgba(170, 120, 90, 0.08);
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.builder__back:hover {
+  transform: translateX(-2px);
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+}
+.builder__brand {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
 }
 .builder__title {
   color: var(--text-h);
-  font-weight: 750;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+.builder__sub {
+  color: var(--muted);
+  font-size: 12px;
   white-space: nowrap;
 }
 .builder__spacer {
@@ -189,113 +396,369 @@ const run = () => {
 }
 .builder__examples {
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  padding: 4px 6px 4px 11px;
+  border-radius: 999px;
+  border: 1.5px dashed var(--accent-border);
+  background: color-mix(in srgb, var(--accent-bg) 70%, transparent);
+}
+.builder__examplesLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.builder__examples .btn2 {
+  padding: 5px 11px;
+  font-size: 12.5px;
+  box-shadow: none;
 }
 .btn2 {
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 75%, var(--code-bg));
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--panel);
   color: var(--text-h);
-  padding: 8px 12px;
+  padding: 7px 14px;
   cursor: pointer;
   font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 rgba(170, 120, 90, 0.08);
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
-.btn2:hover {
+.btn2:hover:not(:disabled) {
+  transform: translateY(-1px);
   border-color: var(--accent-border);
+  background: var(--accent-bg);
+  box-shadow: 0 4px 10px -6px rgba(190, 120, 90, 0.4);
+}
+.btn2:active:not(:disabled) {
+  transform: translateY(0);
+}
+.btn2:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 .builder__run {
-  border: 1px solid var(--accent-border);
-  background: var(--accent-bg);
-  color: var(--text-h);
-  border-radius: 12px;
-  padding: 8px 18px;
+  border: none;
+  border-radius: 999px;
+  padding: 8px 20px;
   cursor: pointer;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 800;
+  font-family: inherit;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  color: #fff;
+  background: linear-gradient(135deg, #FFAE90 0%, #F07E66 100%);
+  box-shadow: 0 8px 16px -8px rgba(240, 126, 102, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
 }
 .builder__run:hover {
-  border-color: var(--accent);
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+  box-shadow: 0 10px 20px -8px rgba(240, 126, 102, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.builder__run:active {
+  transform: translateY(0) scale(0.98);
 }
 
+/* ===== 主区域 ===== */
 .builder__main {
   flex: 1 1 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 400px;
-  gap: 12px;
-  padding: 12px;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 14px;
+  padding: 14px 16px 16px;
 }
 .builder__wscol {
   min-width: 0;
   min-height: 0;
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.builder__wsbox {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 .builder__ws {
   flex: 1;
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 22px;
   overflow: hidden;
   background: var(--code-bg);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+/* 画布下面的「分类是干什么的」提示条：孩子点开分类就能看懂 */
+.builder__hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 72%, var(--code-bg));
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.55;
+  box-shadow: 0 4px 10px -8px rgba(170, 110, 80, 0.25);
+}
+.builder__hintIcon {
+  flex: 0 0 auto;
+  font-size: 13px;
+}
+/* 画布为空时的引导提示（pointer-events:none 不挡画布操作） */
+.builder__emptyhint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  pointer-events: none;
+}
+.builder__emptyhintCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 18px 26px;
+  border-radius: 22px;
+  border: 1.5px dashed var(--accent-border);
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  text-align: center;
+  box-shadow: 0 12px 26px -20px rgba(170, 110, 80, 0.45);
+}
+.builder__emptyhintEmoji {
+  font-size: 30px;
+  line-height: 1.2;
+}
+.builder__emptyhintTitle {
+  color: var(--text-h);
+  font-size: 15px;
+  font-weight: 750;
+}
+.builder__emptyhintSub {
+  color: var(--muted);
+  font-size: 12px;
+}
+/* 画布右下角自带的缩放小工具条（替换 Blockly 默认灰控件） */
+.builder__zoombar {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  box-shadow: 0 8px 18px -12px rgba(170, 110, 80, 0.45);
+  backdrop-filter: blur(8px);
+}
+.zoombtn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-h);
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+.zoombtn:hover:not(:disabled) {
+  background: var(--accent-bg);
+  transform: translateY(-1px);
+}
+.zoombtn:active:not(:disabled) {
+  transform: translateY(0) scale(0.94);
+}
+.zoombtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.zoombtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.zoombtn--fit {
+  font-size: 14px;
 }
 
+/* ===== 右侧面板 ===== */
 .builder__panel {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  padding-right: 2px;
 }
 .panelcard {
-  border: 1px solid var(--border);
+  border: 1.5px solid var(--border);
   background: var(--panel);
-  border-radius: 14px;
-  padding: 11px;
+  border-radius: 20px;
+  padding: 13px 14px;
+  box-shadow: var(--shadow);
 }
 .panelcard__title {
-  font-size: 12px;
-  letter-spacing: 0.2px;
-  color: var(--muted);
-  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 750;
+  letter-spacing: 0.3px;
+  color: var(--text-h);
+  margin-bottom: 9px;
 }
 .panelcard--muted {
-  background: color-mix(in srgb, var(--panel) 70%, var(--code-bg));
+  background: color-mix(in srgb, var(--panel) 62%, var(--code-bg));
+  box-shadow: none;
 }
 .panelhint {
   color: var(--muted);
   font-size: 13px;
+  line-height: 1.6;
+  padding: 2px 2px 4px;
 }
 .panelout {
   margin: 0;
-  padding: 10px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
+  padding: 11px 12px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border);
   background: var(--code-bg);
   color: var(--text-h);
   font-family: var(--mono);
   font-size: 13px;
-  line-height: 1.6;
-  min-height: 60px;
-  max-height: 260px;
+  line-height: 1.65;
+  min-height: 56px;
+  max-height: 240px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: normal;
   overflow-wrap: anywhere;
 }
 .panelerror {
-  border: 1px solid color-mix(in srgb, #ef4444 50%, var(--border));
-  background: color-mix(in srgb, #ef4444 10%, var(--panel));
-  color: var(--text-h);
-  border-radius: 12px;
-  padding: 10px;
+  border: 1.5px solid rgba(224, 122, 110, 0.55);
+  background: rgba(224, 122, 110, 0.1);
+  color: color-mix(in srgb, #D46A54 80%, var(--text-h));
+  border-radius: 14px;
+  padding: 10px 12px;
   font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .paneltips {
+  list-style: none;
   margin: 0;
-  padding-left: 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.7;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.paneltips li {
+  position: relative;
+  padding-left: 18px;
+}
+.paneltips li::before {
+  content: '✿';
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.9;
+}
+
+/* ===== Blockly 画布内部：浅色积木配暖棕文字、奶油输入框 ===== */
+.builder :deep(.blocklyText) {
+  fill: #5B4638;
+}
+.builder :deep(.blocklyNonEditableText > text),
+.builder :deep(.blocklyEditableText > text),
+.builder :deep(.blocklyNonEditableText > g > text),
+.builder :deep(.blocklyEditableText > g > text) {
+  fill: #5B4638;
+}
+.builder :deep(.blocklyDropdownText) {
+  fill: #5B4638 !important;
+  font-weight: 700;
+}
+.builder :deep(.blocklyFlyoutLabelText) {
+  fill: #937A68;
+}
+.builder :deep(.blocklyFieldRect) {
+  fill: #FFFDF8;
+  stroke: #E7D1BD;
+}
+.builder :deep(.blocklyEditableText:not(.editing):hover > rect) {
+  stroke: var(--accent) !important;
+}
+.builder :deep(.blocklyHtmlInput) {
+  color: #5B4638;
+}
+.builder :deep(.blocklyToolboxDiv) {
+  padding-top: 8px;
+}
+.builder :deep(.blocklyTreeRow) {
+  height: 30px;
+  line-height: 30px;
+  margin-bottom: 4px;
+  border-radius: 0 999px 999px 0;
+  transition: background-color 0.15s ease;
+}
+.builder :deep(.blocklyTreeLabel) {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-h);
+  padding: 0 2px 0 4px;
+}
+.builder :deep(.blocklyTreeRow:not(.blocklyTreeSelected):hover) {
+  background-color: rgba(238, 141, 115, 0.12) !important;
+}
+.builder :deep(.blocklyTreeSelected .blocklyTreeLabel) {
+  /* 分类选中时底色是浅马卡龙色，深浅色模式下都用暖棕字保证可读 */
+  color: #43322A !important;
+  font-weight: 750;
+}
+.builder :deep(.blocklyFlyoutBackground) {
+  stroke: var(--border);
+  stroke-width: 1.5px;
+}
+/* 兜底：万一旧缓存里还有 Blockly 默认控件，也不要露出来 */
+.builder :deep(.blocklyZoom),
+.builder :deep(.blocklyTrash) {
+  display: none !important;
+}
+
+/* 宽屏才显示标题旁的小标语，避免顶栏拥挤 */
+@media (max-width: 1180px) {
+  .builder__sub {
+    display: none;
+  }
 }
 
 /* 移动端：单栏降级，画布给固定高度，面板在下 */
@@ -305,14 +768,128 @@ const run = () => {
     min-height: 100vh;
     min-height: 100svh;
   }
+  .builder__spacer {
+    display: none;
+  }
+  .builder__brand {
+    margin-right: auto;
+  }
+  .builder__examples {
+    order: 10;
+    flex: 1 1 100%;
+    justify-content: center;
+    border-radius: 16px;
+    padding: 6px 8px;
+  }
   .builder__main {
+    flex: 0 0 auto;
     grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 12px;
   }
   .builder__wscol {
-    height: 340px;
+    height: auto;
+  }
+  .builder__wsbox {
+    /* 窄屏单栏时画布给足高度（原来固定 340px 太矮，积木被缩得看不清） */
+    flex: none;
+    height: clamp(340px, 55svh, 540px);
   }
   .builder__panel {
     overflow-y: visible;
+    padding-right: 0;
   }
+}
+@media (max-width: 700px) {
+  .builder__bar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+}
+</style>
+
+<!-- Blockly 的下拉菜单挂在 body 上（不在 .builder 里），用全局样式把弹出菜单也改成奶油暖色 -->
+<style>
+.blocklyDropDownDiv {
+  padding: 4px 0 !important;
+  background-color: #FFFDF8 !important;
+  border: 1.5px solid #F1DDC9 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 16px 32px -16px rgba(150, 95, 65, 0.35), 0 4px 10px -6px rgba(150, 95, 65, 0.2) !important;
+}
+.blocklyDropDownDiv .blocklyMenuItem {
+  margin: 1px 6px;
+  padding: 7px 28px 7px 24px;
+  min-width: 110px;
+  border-radius: 9px !important;
+  transition: background-color 0.12s ease;
+}
+.blocklyDropDownDiv .blocklyMenuItem:hover,
+.blocklyDropDownDiv .blocklyMenuItemSelected {
+  background-color: rgba(238, 141, 115, 0.16) !important;
+}
+.blocklyDropDownDiv .blocklyMenuItemContent {
+  color: #5B4638 !important;
+  font-weight: 600 !important;
+}
+.blocklyDropDownDiv .blocklyMenuItem:hover .blocklyMenuItemContent,
+.blocklyDropDownDiv .blocklyMenuItemSelected .blocklyMenuItemContent {
+  color: #43322A !important;
+}
+.blocklyDropDownDiv .blocklyMenuItemDisabled .blocklyMenuItemContent {
+  color: #BFAE9F !important;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .blocklyDropDownDiv {
+    background-color: #352B27 !important;
+    border-color: #4C3C34 !important;
+    box-shadow: 0 16px 32px -16px rgba(0, 0, 0, 0.6) !important;
+  }
+  :root:not([data-theme='light']) .blocklyDropDownDiv .blocklyMenuItemContent {
+    color: #F5E8DB !important;
+  }
+  :root:not([data-theme='light']) .blocklyDropDownDiv .blocklyMenuItem:hover,
+  :root:not([data-theme='light']) .blocklyDropDownDiv .blocklyMenuItemSelected {
+    background-color: rgba(255, 167, 141, 0.18) !important;
+  }
+  :root:not([data-theme='light']) .blocklyDropDownDiv .blocklyMenuItem:hover .blocklyMenuItemContent,
+  :root:not([data-theme='light']) .blocklyDropDownDiv .blocklyMenuItemSelected .blocklyMenuItemContent {
+    color: #FFF3E8 !important;
+  }
+}
+:root[data-theme='dark'] .blocklyDropDownDiv {
+  background-color: #352B27 !important;
+  border-color: #4C3C34 !important;
+  box-shadow: 0 16px 32px -16px rgba(0, 0, 0, 0.6) !important;
+}
+:root[data-theme='dark'] .blocklyDropDownDiv .blocklyMenuItemContent {
+  color: #F5E8DB !important;
+}
+:root[data-theme='dark'] .blocklyDropDownDiv .blocklyMenuItem:hover,
+:root[data-theme='dark'] .blocklyDropDownDiv .blocklyMenuItemSelected {
+  background-color: rgba(255, 167, 141, 0.18) !important;
+}
+:root[data-theme='dark'] .blocklyDropDownDiv .blocklyMenuItem:hover .blocklyMenuItemContent,
+:root[data-theme='dark'] .blocklyDropDownDiv .blocklyMenuItemSelected .blocklyMenuItemContent {
+  color: #FFF3E8 !important;
+}
+.blocklyWidgetDiv .blocklyHtmlInput {
+  color: #43322A !important;
+  background-color: #FFFDF8 !important;
+  border-radius: 8px !important;
+  box-shadow: 0 0 0 2px rgba(238, 141, 115, 0.65), 0 8px 16px -8px rgba(160, 100, 70, 0.35) !important;
+  font-weight: 700 !important;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .blocklyWidgetDiv .blocklyHtmlInput {
+    color: #FFF3E8 !important;
+    background-color: #3A2F2A !important;
+    box-shadow: 0 0 0 2px rgba(255, 167, 141, 0.7), 0 8px 16px -8px rgba(0, 0, 0, 0.5) !important;
+  }
+}
+:root[data-theme='dark'] .blocklyWidgetDiv .blocklyHtmlInput {
+  color: #FFF3E8 !important;
+  background-color: #3A2F2A !important;
+  box-shadow: 0 0 0 2px rgba(255, 167, 141, 0.7), 0 8px 16px -8px rgba(0, 0, 0, 0.5) !important;
 }
 </style>

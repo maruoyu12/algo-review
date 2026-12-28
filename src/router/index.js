@@ -6,11 +6,15 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 //   /builder        积木编程（独立布局）
 //   /:id?           算法复习（App.vue 壳，路由只同步当前算法 id）
 // 注意顺序：/builder 必须在 /:id? 之前，否则会被当作算法 id。
+// 页面实际由 App.vue 按 route.name 渲染（不用 <router-view>），这里放个空组件
+// 只为满足 vue-router 的记录校验，避免开发期刷 “missing a component(s)” 警告。
+const EmptyView = { name: 'EmptyView', render: () => null }
+
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { name: 'builder', path: '/builder' },
-    { name: 'algo', path: '/:id?' },
+    { name: 'builder', path: '/builder', component: EmptyView },
+    { name: 'algo', path: '/:id?', component: EmptyView },
   ],
 })
 

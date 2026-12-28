@@ -1,5 +1,5 @@
 // 沙箱运行器：执行积木生成的 JS 代码
-// - __out：打印捕获（对应「打印」积木）
+// - __out：输出捕获（对应「输出」积木）
 // - __loopLimit__：循环保险丝（由 Blockly INFINITE_LOOP_TRAP 注入），防死循环卡死页面
 export function runGenerated(code) {
   const logs = []

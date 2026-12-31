@@ -219,6 +219,8 @@ html {
     flex-wrap: wrap;
     padding: 10px 12px;
     gap: 8px 10px;
+    max-width: 100vw;
+    overflow-x: clip;
   }
   .topbar__left {
     flex: 1 1 auto;
@@ -228,11 +230,15 @@ html {
     display: none;
   }
   .topbar__tools {
+    /* 关键：flex 子项默认 min-width:auto 会被 input 固有宽度撑破视口 */
     flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
   }
   .search {
-    flex: 1 1 auto;
-    width: auto;
+    flex: 1 1 0;
+    width: 0;
     min-width: 0;
     border-radius: 12px;
     padding: 11px 12px;
@@ -240,6 +246,9 @@ html {
   }
   .iconbtn {
     padding: 10px 12px;
+  }
+  .iconbtn--tool {
+    flex: 0 0 auto;
   }
   .iconbtn--back {
     display: inline-flex;

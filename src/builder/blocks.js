@@ -353,82 +353,98 @@ function arrLen(ws, id) {
   return b
 }
 
+// 小熊排队任务：把「数组 = [5,3,8,2,1] → n=数组长度 → 两层循环 → 条件交换 → 输出」拆成 5 步
+// upTo: 1..5，返回生成到第几步；EXAMPLES 的冒泡排序等于 upTo=5
+export function buildBubbleTask(ws, upTo = 5) {
+  const V = {}
+  for (const name of ['数组', 'n', 'i', 'j']) V[name] = ensureVar(ws, name)
+
+  // 第 1 步：数组 = [5,3,8,2,1]
+  const setArr = make(ws, 'variables_set', 't1')
+  setArr.setFieldValue(V['数组'], 'VAR')
+  const arrLit = make(ws, 'pb_array', 't1a')
+  arrLit.setFieldValue('5,3,8,2,1', 'VALUES')
+  val(setArr, 'VALUE', arrLit)
+  setArr.moveBy(20, 20)
+  if (upTo < 2) return setArr
+
+  // 第 2 步：n = 数组里有几项
+  const setN = setVarBlk(ws, 't2', V['n'], arrLen(ws, 't2a'))
+  seq(setArr, setN)
+  if (upTo < 3) return setN
+
+  // 第 3 步：两层重复（外层轮数、内层比较次数）
+  const setI = setVarBlk(ws, 't3', V['i'], num(ws, 't3n', 0))
+  seq(setN, setI)
+  const outer = make(ws, 'controls_repeat_ext', 't4')
+  val(outer, 'TIMES', mathOp(ws, 't4a', 'MINUS', varGet(ws, V['n'], 't4b'), num(ws, 't4c', 1)))
+  const setJ = setVarBlk(ws, 't5', V['j'], num(ws, 't5n', 0))
+  const inner = make(ws, 'controls_repeat_ext', 't6')
+  val(
+    inner,
+    'TIMES',
+    mathOp(
+      ws,
+      't6a',
+      'MINUS',
+      mathOp(ws, 't6b', 'MINUS', varGet(ws, V['n'], 't6ba'), varGet(ws, V['i'], 't6bb')),
+      num(ws, 't6c', 1),
+    ),
+  )
+  const incJ = make(ws, 'math_change', 't9')
+  incJ.setFieldValue(V['j'], 'VAR')
+  val(incJ, 'DELTA', num(ws, 't9n', 1))
+  const incI = make(ws, 'math_change', 't10')
+  incI.setFieldValue(V['i'], 'VAR')
+  val(incI, 'DELTA', num(ws, 't10n', 1))
+
+  let bodyHead = incJ
+  if (upTo >= 4) {
+    // 第 4 步：如果 数组[j] > 数组[j+1] 就交换
+    const ifBlk = make(ws, 'controls_if', 't7')
+    val(
+      ifBlk,
+      'IF0',
+      cmp(
+        ws,
+        't7c',
+        'GT',
+        arrGet(ws, 't7a', mathOp(ws, 't7x', 'ADD', varGet(ws, V['j'], 't7xa'), num(ws, 't7xb', 1))),
+        arrGet(ws, 't7b', mathOp(ws, 't7y', 'ADD', varGet(ws, V['j'], 't7ya'), num(ws, 't7yb', 2))),
+      ),
+    )
+    const swap = make(ws, 'pb_swap', 't8')
+    val(swap, 'LIST', varGet(ws, V['数组'], 't8l'))
+    val(swap, 'A', varGet(ws, V['j'], 't8a'))
+    val(swap, 'B', mathOp(ws, 't8p', 'ADD', varGet(ws, V['j'], 't8pa'), num(ws, 't8pn', 1)))
+    stmt(ifBlk, 'DO0', swap)
+    seq(ifBlk, incJ)
+    bodyHead = ifBlk
+  }
+  stmt(inner, 'DO', bodyHead)
+  seq(setJ, inner)
+  seq(inner, incI)
+  stmt(outer, 'DO', setJ)
+  seq(setI, outer)
+  if (upTo < 5) return outer
+
+  // 第 5 步：输出数组
+  const print = make(ws, 'pb_print', 't11')
+  val(print, 'TEXT', varGet(ws, V['数组'], 't11l'))
+  seq(outer, print)
+  return print
+}
+
+export function buildTaskStep(ws, stepNumber) {
+  buildBubbleTask(ws, Math.max(1, Math.min(5, Number(stepNumber) || 1)))
+}
+
 export const EXAMPLES = [
   {
     name: '示例：自己搭冒泡排序',
     hint: '🍬 冒泡排序：从左到右两两比较，左边比右边大就交换，最大的数会像泡泡一样“浮”到最后',
     build(ws) {
-      const V = {}
-      for (const name of ['数组', 'n', 'i', 'j']) V[name] = ensureVar(ws, name)
-
-      // 数组 = [5,3,8,2,1]
-      const setArr = make(ws, 'variables_set', 'e1')
-      setArr.setFieldValue(V['数组'], 'VAR')
-      const arrLit = make(ws, 'pb_array', 'e1a')
-      arrLit.setFieldValue('5,3,8,2,1', 'VALUES')
-      val(setArr, 'VALUE', arrLit)
-
-      const setN = setVarBlk(ws, 'e2', V['n'], arrLen(ws, 'e2a'))
-      const setI = setVarBlk(ws, 'e3', V['i'], num(ws, 'e3n', 0))
-
-      // 外层：重复 (n-1) 次
-      const outer = make(ws, 'controls_repeat_ext', 'e4')
-      val(outer, 'TIMES', mathOp(ws, 'e4a', 'MINUS', varGet(ws, V['n'], 'e4b'), num(ws, 'e4c', 1)))
-
-      // 内层体：如果 数组[j] > 数组[j+1] → 交换（FROM_START 是 1 基，AT 用 j+1 / j+2）
-      const ifBlk = make(ws, 'controls_if', 'e7')
-      val(
-        ifBlk,
-        'IF0',
-        cmp(
-          ws,
-          'e7c',
-          'GT',
-          arrGet(ws, 'e7a', mathOp(ws, 'e7x', 'ADD', varGet(ws, V['j'], 'e7xa'), num(ws, 'e7xb', 1))),
-          arrGet(ws, 'e7b', mathOp(ws, 'e7y', 'ADD', varGet(ws, V['j'], 'e7ya'), num(ws, 'e7yb', 2))),
-        ),
-      )
-      const swap = make(ws, 'pb_swap', 'e8')
-      val(swap, 'LIST', varGet(ws, V['数组'], 'e8l'))
-      val(swap, 'A', varGet(ws, V['j'], 'e8a'))
-      val(swap, 'B', mathOp(ws, 'e8p', 'ADD', varGet(ws, V['j'], 'e8pa'), num(ws, 'e8pn', 1)))
-      stmt(ifBlk, 'DO0', swap)
-      const incJ = make(ws, 'math_change', 'e9')
-      incJ.setFieldValue(V['j'], 'VAR')
-      val(incJ, 'DELTA', num(ws, 'e9n', 1))
-      seq(ifBlk, incJ)
-
-      // 内层：重复 (n - 1 - i) 次
-      const inner = make(ws, 'controls_repeat_ext', 'e6')
-      val(
-        inner,
-        'TIMES',
-        mathOp(
-          ws,
-          'e6a',
-          'MINUS',
-          mathOp(ws, 'e6b', 'MINUS', varGet(ws, V['n'], 'e6ba'), varGet(ws, V['i'], 'e6bb')),
-          num(ws, 'e6c', 1),
-        ),
-      )
-      stmt(inner, 'DO', ifBlk)
-      const incI = make(ws, 'math_change', 'e10')
-      incI.setFieldValue(V['i'], 'VAR')
-      val(incI, 'DELTA', num(ws, 'e10n', 1))
-      // 内轮开头 j 归零：setJ → inner → incI（整条链挂在外层循环的 DO 里）
-      const setJ = setVarBlk(ws, 'e5', V['j'], num(ws, 'e5n', 0))
-      seq(setJ, inner)
-      seq(inner, incI)
-      stmt(outer, 'DO', setJ)
-
-      const print = make(ws, 'pb_print', 'e11')
-      val(print, 'TEXT', varGet(ws, V['数组'], 'e11l'))
-
-      seq(setArr, setN)
-      seq(setN, setI)
-      seq(setI, outer)
-      seq(outer, print)
-      setArr.moveBy(20, 20)
+      buildBubbleTask(ws, 5)
     },
   },
   {

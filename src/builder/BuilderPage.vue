@@ -9,6 +9,7 @@ import {
   EXAMPLES,
   TOOLBOX_HINTS,
   builderTheme,
+  buildTaskStep,
   buildToolbox,
   initBlocks,
 } from './blocks'
@@ -116,6 +117,209 @@ const growthMessage = computed(() => {
     ? `运行成功！孩子学会了${sentence}，还能自己验证结果对不对，真棒！`
     : `已经学会了：${sentence}。点「运行」验证一下吧。`
 })
+
+// ===== 小熊排队任务：5 个生活化小步，每步只引入一个新积木 =====
+const TASK_STEPS = [
+  {
+    key: 'array',
+    newBlock: '🧺 数组篮',
+    title: '把 5 个数字装进数组篮',
+    tip: '点左边「🧺 数组篮」，把「数组 [ ]」拖到画布，放进「让 数组 变成 …」的格子里，数字改成 5,3,8,2,1。',
+  },
+  {
+    key: 'length',
+    newBlock: '🧺 数组篮 · 数一数',
+    title: '数一数篮子里有几个数字',
+    tip: '再点「🧺 数组篮」，把「…里有几项」拖出来，接在「让 n 变成 …」后面，让 n 记住数组的长度。',
+  },
+  {
+    key: 'loop',
+    newBlock: '🔁 重复做',
+    title: '用两层「重复做」帮小熊一轮轮排队',
+    tip: '点左边「🔁 重复做」，拖出「重复 … 次 就做」：外面一层管轮数（n-1），里面一层管两两比较（n-1-i）。',
+  },
+  {
+    key: 'if',
+    newBlock: '🤔 做选择 + 🧺 交换',
+    title: '左边比右边大，就交换它们',
+    tip: '在「🤔 做选择」拖出「如果 … 就做」，条件放「数组[j] > 数组[j+1]」；在「🧺 数组篮」找「交换 第…项 ↔ 第…项」放进「就做」里。',
+  },
+  {
+    key: 'print',
+    newBlock: '📢 输出',
+    title: '把排好队的数组输出看看',
+    tip: '点左边「📢 输出」，把「输出 …」接在最后，放入变量「数组」，再点「▶ 运行并检查」。',
+  },
+]
+
+const taskActive = ref(false)
+const taskStep = ref(0)
+const taskDone = ref(false)
+const taskMsg = ref('')
+const taskMsgKind = ref('info')
+const taskCurrent = computed(() => TASK_STEPS[taskStep.value] ?? TASK_STEPS[0])
+
+const taskOutputOk = () => {
+  const out = (runResult.value?.logs ?? []).join('\n').replace(/\s/g, '')
+  return Boolean(runResult.value?.ok && out.includes('[1,2,3,5,8]'))
+}
+
+const validateTask = () => {
+  if (!ws) return { ok: false, msg: '画布还没准备好，稍等一下再试。' }
+  const blocks = ws.getAllBlocks(false)
+  const types = new Set(blocks.map((b) => b.type))
+  switch (taskStep.value) {
+    case 0: {
+      const arr = blocks.find((b) => b.type === 'pb_array')
+      if (!arr) {
+        return {
+          ok: false,
+          msg: '还没找到「数组篮」积木：点左边「🧺 数组篮」，把「数组 [ ]」拖到「让 数组 变成 …」的格子里。',
+        }
+      }
+      const values = String(arr.getFieldValue('VALUES') ?? '').replace(/\s/g, '')
+      if (values !== '5,3,8,2,1') {
+        return { ok: false, msg: '数组篮找到啦！把里面的数字改成 5, 3, 8, 2, 1。' }
+      }
+      return { ok: true, msg: '数组篮放好啦！5、3、8、2、1 都装进去了。' }
+    }
+    case 1: {
+      if (!types.has('lists_length')) {
+        return {
+          ok: false,
+          msg: '还差「数一数」：点左边「🧺 数组篮」，把「…里有几项」拖到「让 n 变成 …」后面。',
+        }
+      }
+      return { ok: true, msg: '数出来啦！数组里有 5 个数，后面循环就知道要比几轮。' }
+    }
+    case 2: {
+      const count = blocks.filter((b) => b.type === 'controls_repeat_ext').length
+      if (count < 1) {
+        return { ok: false, msg: '还没看到「重复做」：点左边「🔁 重复做」，拖一块「重复 … 次 就做」。' }
+      }
+      if (count < 2) {
+        return {
+          ok: false,
+          msg: '放了一块「重复做」！冒泡排序需要两层：外面管轮数，里面管比较。再放一块试试。',
+        }
+      }
+      return { ok: true, msg: '两层「重复做」都放好啦！外面一轮轮扫，里面一对对比较。' }
+    }
+    case 3: {
+      if (!types.has('controls_if') && !types.has('pb_swap')) {
+        return {
+          ok: false,
+          msg: '还差「做选择」和「交换」：在「🤔 做选择」找「如果…就做」，在「🧺 数组篮」找「交换 第…项 ↔ 第…项」，放进循环里。',
+        }
+      }
+      if (!types.has('controls_if')) {
+        return {
+          ok: false,
+          msg: '交换积木找到啦！还差「如果…就做」：点左边「🤔 做选择」拖一块放进循环里。',
+        }
+      }
+      if (!types.has('pb_swap')) {
+        return {
+          ok: false,
+          msg: '条件积木找到啦！还差「交换 第…项 ↔ 第…项」：点左边「🧺 数组篮」找一找。',
+        }
+      }
+      return { ok: true, msg: '条件 + 交换放好啦！左边比右边大，就交换它们。' }
+    }
+    default: {
+      if (!types.has('pb_print')) {
+        return {
+          ok: false,
+          msg: '最后一步：点左边「📢 输出」，把「输出 …」接在最后，把数组打出来。',
+        }
+      }
+      if (!runResult.value?.ok) {
+        return {
+          ok: false,
+          msg: runResult.value?.error
+            ? `运行出错了：${runResult.value.error}`
+            : '积木搭好啦！点「▶ 运行并检查」看看结果。',
+        }
+      }
+      if (!taskOutputOk()) {
+        return {
+          ok: false,
+          msg: '运行结果还不是 [1, 2, 3, 5, 8]，检查一下「比较」和「交换」的位置对不对。',
+        }
+      }
+      return { ok: true, msg: '太棒了！输出正是 [1, 2, 3, 5, 8]，小熊的数字排好队啦！' }
+    }
+  }
+}
+
+const startTask = () => {
+  taskActive.value = true
+  taskStep.value = 0
+  taskDone.value = false
+  taskMsg.value = hasBlocks.value
+    ? '画布上已经有积木：可以点「检查一下」接着做，也可以点「🪄 帮我摆这一步」按步骤重新摆好。'
+    : '跟着 5 步走，帮小熊把 5 个数字从小到大排好队吧！'
+  taskMsgKind.value = 'info'
+  toolboxHint.value = '🐻 任务目标：把数组 [5, 3, 8, 2, 1] 按从小到大排好队'
+}
+
+const exitTask = () => {
+  taskActive.value = false
+  taskDone.value = false
+  taskMsg.value = ''
+  toolboxHint.value = '已退出小熊任务，可以自由搭积木啦！'
+}
+
+const restartTask = () => {
+  if (!ws) return
+  ws.clear()
+  regen()
+  runResult.value = null
+  resultStale.value = false
+  taskStep.value = 0
+  taskDone.value = false
+  taskMsg.value = '重新开始啦！先给数组篮装上 5, 3, 8, 2, 1。'
+  taskMsgKind.value = 'info'
+  toolboxHint.value = TASK_STEPS[0].tip
+  scheduleFit()
+}
+
+const checkTaskStep = () => {
+  if (!ws || taskDone.value) return
+  // 最后一步自动帮孩子点一次运行并检查结果
+  if (taskStep.value === TASK_STEPS.length - 1) {
+    const hasPrint = ws.getAllBlocks(false).some((b) => b.type === 'pb_print')
+    if (hasPrint && !taskOutputOk()) run()
+  }
+  const res = validateTask()
+  taskMsg.value = res.msg
+  taskMsgKind.value = res.ok ? 'ok' : 'warn'
+  if (!res.ok) return
+  if (taskStep.value >= TASK_STEPS.length - 1) {
+    taskDone.value = true
+    return
+  }
+  taskStep.value += 1
+  taskMsg.value = `✅ ${res.msg} 进入第 ${taskStep.value + 1} 步。`
+  toolboxHint.value = taskCurrent.value.tip
+}
+
+const autoTaskStep = () => {
+  if (!ws || taskDone.value) return
+  try {
+    ws.clear()
+    buildTaskStep(ws, taskStep.value + 1)
+    regen()
+    runResult.value = null
+    resultStale.value = false
+    toolboxHint.value = taskCurrent.value.tip
+    scheduleFit()
+    checkTaskStep()
+  } catch (e) {
+    taskMsg.value = `自动摆放失败：${e?.message ?? e}，可以自己从左边拖积木试试。`
+    taskMsgKind.value = 'warn'
+  }
+}
 
 const onRegenSoon = () => {
   clearTimeout(regenTimer)
@@ -327,6 +531,57 @@ const revealResultOnNarrow = () => {
       <button class="builder__run" type="button" @click="run">▶ 运行</button>
     </header>
 
+    <!-- 小熊排队任务：一步步引入新积木，可随时退出回自由搭建 -->
+    <section v-if="taskActive" class="taskbar" aria-label="小熊排队任务">
+      <template v-if="!taskDone">
+        <div class="taskbar__main">
+          <div class="taskbar__left">
+            <div class="taskbar__head">
+              <span class="taskbar__emoji" aria-hidden="true">🐻</span>
+              <span class="taskbar__title">小熊排队任务</span>
+              <span class="taskbar__progress">第 {{ taskStep + 1 }} / {{ TASK_STEPS.length }} 步</span>
+              <span class="taskbar__new">新积木：{{ taskCurrent.newBlock }}</span>
+            </div>
+            <div class="taskbar__steptitle">{{ taskCurrent.title }}</div>
+            <div class="taskbar__tip">{{ taskCurrent.tip }}</div>
+          </div>
+          <div class="taskbar__actions">
+            <button class="taskbtn taskbtn--primary" type="button" @click="checkTaskStep">
+              {{ taskStep === TASK_STEPS.length - 1 ? '▶ 运行并检查' : '✅ 检查一下' }}
+            </button>
+            <button
+              class="taskbtn"
+              type="button"
+              title="按当前步骤自动摆好积木（会重新摆放画布）"
+              @click="autoTaskStep"
+            >
+              🪄 帮我摆这一步
+            </button>
+            <button class="taskbtn taskbtn--ghost" type="button" @click="exitTask">退出任务</button>
+          </div>
+        </div>
+        <div v-if="taskMsg" class="taskbar__msg" :class="`taskbar__msg--${taskMsgKind}`" role="status">
+          {{ taskMsg }}
+        </div>
+        <div class="taskbar__dots" aria-hidden="true">
+          <span
+            v-for="(s, i) in TASK_STEPS"
+            :key="s.key"
+            class="taskbar__dot"
+            :class="{ 'is-done': i < taskStep, 'is-now': i === taskStep }"
+          ></span>
+        </div>
+      </template>
+      <div v-else class="taskbar__done">
+        <div class="taskbar__doneTitle">🎉 通关啦！小熊的数字排好队：[1, 2, 3, 5, 8]</div>
+        <div class="taskbar__doneSub">你学会了：数组篮 → 数长度 → 重复做 → 条件交换 → 输出。</div>
+        <div class="taskbar__actions">
+          <button class="taskbtn taskbtn--primary" type="button" @click="restartTask">🔄 再走一遍</button>
+          <button class="taskbtn" type="button" @click="exitTask">去自由搭建 →</button>
+        </div>
+      </div>
+    </section>
+
     <div class="builder__main">
       <div class="builder__wscol">
         <div class="builder__wsbox">
@@ -377,7 +632,8 @@ const revealResultOnNarrow = () => {
         </div>
         <div class="builder__hint" aria-live="polite">
           <span class="builder__hintIcon">💡</span>
-          <span>{{ toolboxHint }}</span>
+          <span class="builder__hintText">{{ toolboxHint }}</span>
+          <button class="tasklaunch" type="button" @click="startTask">🐻 小熊排队任务</button>
         </div>
       </div>
 
@@ -710,10 +966,177 @@ const revealResultOnNarrow = () => {
     var(--shadow),
     inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
-/* 画布下面的「分类是干什么的」提示条：孩子点开分类就能看懂 */
+/* 小熊排队任务条 */
+.taskbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 16px;
+  border-bottom: 1.5px solid var(--border);
+  background:
+    radial-gradient(360px 150px at 0% 0%, rgba(255, 205, 150, 0.22), transparent 70%),
+    color-mix(in srgb, var(--panel) 88%, var(--accent-bg));
+  z-index: 1;
+}
+.taskbar__main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+.taskbar__left {
+  flex: 1 1 340px;
+  min-width: 0;
+}
+.taskbar__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  margin-bottom: 3px;
+  font-size: 12px;
+}
+.taskbar__emoji {
+  font-size: 18px;
+  line-height: 1;
+}
+.taskbar__title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-h);
+}
+.taskbar__progress {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+  color: var(--text-h);
+  font-weight: 700;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.taskbar__new {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  border: 1px dashed var(--accent-border);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.taskbar__steptitle {
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--text-h);
+  line-height: 1.45;
+}
+.taskbar__tip {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+}
+.taskbar__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.taskbtn {
+  min-height: var(--control-h-sm);
+  padding: 6px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-h);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.taskbtn:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.taskbtn--primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, #ffb38f 0%, #ef866d 100%);
+  color: #fff;
+  font-weight: 750;
+  box-shadow: 0 6px 12px -8px rgba(239, 134, 109, 0.7);
+}
+.taskbtn--ghost {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
+.taskbar__msg {
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-h);
+}
+.taskbar__msg--ok {
+  border-color: color-mix(in srgb, #22c55e 45%, var(--border));
+  background: color-mix(in srgb, #22c55e 11%, var(--panel));
+}
+.taskbar__msg--warn {
+  border-color: color-mix(in srgb, #f59e0b 48%, var(--border));
+  background: color-mix(in srgb, #f59e0b 10%, var(--panel));
+}
+.taskbar__dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.taskbar__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border);
+  transition:
+    background 0.15s ease,
+    width 0.15s ease;
+}
+.taskbar__dot.is-done {
+  background: #8fcf9f;
+}
+.taskbar__dot.is-now {
+  width: 20px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.taskbar__done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.taskbar__doneTitle {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-h);
+}
+.taskbar__doneSub {
+  flex: 1 1 300px;
+  font-size: 12px;
+  color: var(--muted);
+}
 .builder__hint {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
   padding: 8px 14px;
   border-radius: 14px;
@@ -723,6 +1146,32 @@ const revealResultOnNarrow = () => {
   font-size: 12.5px;
   line-height: 1.55;
   box-shadow: 0 4px 10px -8px rgba(170, 110, 80, 0.25);
+}
+.builder__hintText {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.tasklaunch {
+  flex: 0 0 auto;
+  margin-left: auto;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1.5px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    background 0.15s ease;
+}
+.tasklaunch:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--accent-bg) 70%, var(--panel));
 }
 .builder__hintIcon {
   flex: 0 0 auto;
@@ -1246,6 +1695,26 @@ const revealResultOnNarrow = () => {
   .builder__hint {
     padding: 7px 11px;
     font-size: 12px;
+  }
+  .taskbar {
+    padding: 9px 10px;
+    gap: 6px;
+  }
+  .taskbar__left {
+    flex-basis: 100%;
+  }
+  .taskbar__actions {
+    width: 100%;
+  }
+  .taskbtn {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .tasklaunch {
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: 11.5px;
   }
   .builder__emptyhint {
     padding: 12px 12px 12px 102px;

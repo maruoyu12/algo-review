@@ -8,7 +8,7 @@ import { buildQuestionPool, localDateKey, reasonForQuestion, recommendDailyQuest
 const props = defineProps({
   initialTab: { type: String, default: 'today' },
 })
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'open-report'])
 
 const DAILY_KEY = 'algo-review-daily-v1'
 const { get: getProgress } = useProgress()
@@ -386,6 +386,7 @@ onBeforeUnmount(() => {
                 <button class="dq__btn dq__btn--primary" type="button" @click="switchTab('wrong')">
                   📕 去错题本看看
                 </button>
+                <button class="dq__btn" type="button" @click="emit('open-report')">📊 看学习报告</button>
                 <button class="dq__btn dq__btn--ghost" type="button" @click="emit('close')">
                   完成，回复习
                 </button>

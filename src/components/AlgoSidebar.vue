@@ -10,7 +10,7 @@ const props = defineProps({
   filterMode: { type: String, default: 'all' },
 })
 
-const emit = defineEmits(['select', 'update:filterMode', 'open-daily', 'open-book'])
+const emit = defineEmits(['select', 'update:filterMode', 'open-daily', 'open-book', 'open-report'])
 
 const { starred, mastery, stats, matchFilter } = useProgress()
 const { stats: quizStats } = useQuizBook()
@@ -72,6 +72,10 @@ const masteryDot = (id) => {
         <span class="daily__sub">{{ quizStats.wrongTotal ? '点开复习错题' : '暂无错题' }}</span>
       </button>
     </div>
+    <button class="reportbtn" type="button" @click="emit('open-report')">
+      <span class="reportbtn__title">📊 学习报告</span>
+      <span class="reportbtn__sub">今天学得怎么样 · 给家长看</span>
+    </button>
 
     <div class="progress" role="group" aria-label="按掌握程度筛选">
       <button
@@ -177,6 +181,39 @@ const masteryDot = (id) => {
   font-weight: 700;
   line-height: 16px;
   text-align: center;
+}
+.reportbtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1.5px dashed var(--border);
+  background: color-mix(in srgb, var(--panel) 70%, var(--code-bg));
+  color: var(--text-h);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.reportbtn:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+}
+.reportbtn__title {
+  font-size: 12.5px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.reportbtn__sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  text-align: right;
+  line-height: 1.3;
 }
 .nav__empty {
   padding: 10px 12px;

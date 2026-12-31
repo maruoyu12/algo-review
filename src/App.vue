@@ -5,6 +5,7 @@ import AlgoSidebar from './components/AlgoSidebar.vue'
 import AlgoDetail from './components/AlgoDetail.vue'
 import EntryChooser from './components/EntryChooser.vue'
 import DailyQuiz from './components/DailyQuiz.vue'
+import LearningReport from './components/LearningReport.vue'
 import { ALGORITHMS } from './data'
 import { useTheme } from './composables/useTheme'
 import { useProgress } from './composables/useProgress'
@@ -59,9 +60,14 @@ watch(
 const query = ref('')
 const dailyOpen = ref(false)
 const dailyTab = ref('today')
+const reportOpen = ref(false)
 const openDaily = (tab = 'today') => {
   dailyTab.value = tab
   dailyOpen.value = true
+}
+const openReport = () => {
+  dailyOpen.value = false
+  reportOpen.value = true
 }
 // 移动端单栏时靠它切换“列表/详情”；深链接带算法 id 时直接进详情。
 // 注意 router 首次导航是异步的，setup 时 params 可能还是空的，所以用 watch 而不是一次性初始化。
@@ -184,6 +190,7 @@ const onToday = () => {
           @select="selectAlgo"
           @open-daily="openDaily('today')"
           @open-book="openDaily('wrong')"
+          @open-report="openReport"
         />
       </aside>
 
@@ -203,7 +210,8 @@ const onToday = () => {
     </transition>
   </div>
 
-  <DailyQuiz v-if="dailyOpen" :initial-tab="dailyTab" @close="dailyOpen = false" />
+  <DailyQuiz v-if="dailyOpen" :initial-tab="dailyTab" @close="dailyOpen = false" @open-report="openReport" />
+  <LearningReport v-if="reportOpen" @close="reportOpen = false" />
 </template>
 
 <style scoped>

@@ -90,6 +90,10 @@ export function useQuizBook() {
     state.records = {}
   }
 
+  const recordEntries = computed(() =>
+    Object.entries(state.records).map(([questionId, rec]) => ({ questionId, ...rec })),
+  )
+
   const wrongEntries = computed(() =>
     Object.entries(state.records)
       .filter(([, r]) => (r?.wrong ?? 0) > 0 || ((r?.reveals ?? 0) > 0 && (r?.right ?? 0) === 0))
@@ -113,6 +117,7 @@ export function useQuizBook() {
     recordReveal,
     removeRecord,
     clearRecords,
+    recordEntries,
     wrongEntries,
     stats,
   }

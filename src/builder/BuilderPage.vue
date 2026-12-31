@@ -917,20 +917,21 @@ const revealResultOnNarrow = () => {
 .builder {
   --bg: #fff9f0;
   --panel: #fffefa;
-  --text: #6e5a4c;
+  --text: #5f4c3f;
   --text-h: #43322a;
-  --muted: #927c6b;
+  --muted: #7a6352;
   --border: #f1e1d0;
   --code-bg: #fff8ed;
   --accent: #ee8d73;
+  --accent-ink: #3f2a20;
   --accent-bg: rgba(238, 141, 115, 0.13);
   --accent-border: rgba(238, 141, 115, 0.42);
   --shadow: 0 16px 32px -22px rgba(186, 122, 86, 0.35), 0 6px 14px -10px rgba(186, 122, 86, 0.16);
-  --hl-str: #5e9e74;
-  --hl-num: #c97f4c;
-  --hl-com: #b4a292;
-  --hl-fn: #d6745e;
-  --hl-type: #3e9c9c;
+  --hl-str: #2f7a50;
+  --hl-num: #a9561c;
+  --hl-com: #7d5f48;
+  --hl-fn: #b04f38;
+  --hl-type: #2a7474;
 
   height: 100vh;
   height: 100svh;
@@ -956,6 +957,7 @@ const revealResultOnNarrow = () => {
     --border: #42342d;
     --code-bg: #1c1614;
     --accent: #ffa78d;
+    --accent-ink: #3f2a20;
     --accent-bg: rgba(255, 167, 141, 0.14);
     --accent-border: rgba(255, 167, 141, 0.45);
     --shadow: 0 16px 32px -22px rgba(0, 0, 0, 0.6), 0 6px 14px -10px rgba(0, 0, 0, 0.35);
@@ -978,6 +980,7 @@ const revealResultOnNarrow = () => {
   --border: #42342d;
   --code-bg: #1c1614;
   --accent: #ffa78d;
+  --accent-ink: #3f2a20;
   --accent-bg: rgba(255, 167, 141, 0.14);
   --accent-border: rgba(255, 167, 141, 0.45);
   --shadow: 0 16px 32px -22px rgba(0, 0, 0, 0.6), 0 6px 14px -10px rgba(0, 0, 0, 0.35);
@@ -1138,7 +1141,7 @@ const revealResultOnNarrow = () => {
   font-family: inherit;
   letter-spacing: 0.3px;
   white-space: nowrap;
-  color: #fff;
+  color: var(--accent-ink);
   background: linear-gradient(135deg, #ffae90 0%, #f07e66 100%);
   box-shadow:
     0 8px 16px -8px rgba(240, 126, 102, 0.65),
@@ -1293,7 +1296,7 @@ const revealResultOnNarrow = () => {
 .taskbtn--primary {
   border-color: transparent;
   background: linear-gradient(135deg, #ffb38f 0%, #ef866d 100%);
-  color: #fff;
+  color: var(--accent-ink);
   font-weight: 750;
   box-shadow: 0 6px 12px -8px rgba(239, 134, 109, 0.7);
 }

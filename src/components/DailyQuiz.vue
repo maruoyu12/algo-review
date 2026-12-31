@@ -558,7 +558,7 @@ onBeforeUnmount(() => {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font-size: 11px;
   font-weight: 700;
   line-height: 18px;
@@ -766,7 +766,7 @@ onBeforeUnmount(() => {
 .dq__btn--primary {
   border-color: transparent;
   background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 78%, #7c3aed) 100%);
-  color: #fff;
+  color: var(--accent-ink);
   font-weight: 750;
   box-shadow: 0 8px 16px -10px color-mix(in srgb, var(--accent) 70%, transparent);
 }

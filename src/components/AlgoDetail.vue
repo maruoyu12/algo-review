@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import CodeBlock from './CodeBlock.vue'
 import AlgoVisualizer from './AlgoVisualizer.vue'
+import GlossaryText from './GlossaryText.vue'
 import { checkInputLimits, friendlyJsonError } from '../logic/input-guard'
 import { ALGORITHMS } from '../data'
 import { buildQuizQuestions } from './quizQuestions'
@@ -111,18 +112,21 @@ const collapseAnswer = () => {
   resetQuizWork()
 }
 
+// 术语首次出现提示：同一页（同一个算法详情）里每个术语只标注一次
+const termSeen = new Set()
+
 const steps = [
   { key: 'idea', label: '① 一句话懂' },
   { key: 'viz', label: '② 看演示' },
   { key: 'try', label: '③ 自己试一试' },
   { key: 'code', label: '④ 代码实现' },
+  { key: 'ai', label: '⑤ AI 审题' },
+  { key: 'examples', label: '⑥ 更多例子' },
 ]
 
 const goStep = (key) => {
-  if (key === 'code') {
-    if (props.quiz && !revealed.value) onReveal()
-    if (codeDetails.value) codeDetails.value.open = true
-  }
+  if (props.quiz && !revealed.value && (key === 'code' || key === 'examples')) onReveal()
+  if (key === 'code' && codeDetails.value) codeDetails.value.open = true
   document.getElementById(`step-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
@@ -135,6 +139,7 @@ watch(
     revealed.value = false
     resetQuizWork()
     resetAiWork()
+    termSeen.clear()
     // 打开即记一次“复习过”（供今日复习排序用）
     markReviewed(props.algo.id)
   },
@@ -294,8 +299,10 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
         </div>
 
         <div v-if="hintLevel >= 1" class="selftest__hintbody">
-          💡 <strong>思路：</strong>{{ algo.summary }}
-          <template v-if="algo.learn?.life"> 生活里可以这样想：{{ algo.learn.life }}</template>
+          💡 <strong>思路：</strong><GlossaryText :text="algo.summary" :seen="termSeen" />
+          <template v-if="algo.learn?.life">
+            生活里可以这样想：<GlossaryText :text="algo.learn.life" :seen="termSeen"
+          /></template>
         </div>
         <div v-if="hintLevel >= 2" class="selftest__hintbody">
           🪜 <strong>步骤：</strong>
@@ -322,8 +329,9 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
       </div>
     </section>
 
-    <!-- 四步导航：先懂思路 → 看演示 → 自己试 → 再看代码 -->
-    <nav class="steps" aria-label="学习步骤">
+    <!-- 页面目录 / 锚点导航：长页也能一键直达 -->
+    <nav class="steps" aria-label="页面目录">
+      <span class="steps__label">📑 目录</span>
       <button v-for="s in steps" :key="s.key" class="steps__item" type="button" @click="goStep(s.key)">
         {{ s.label }}
       </button>
@@ -331,17 +339,18 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 
     <section id="step-idea" class="card" :class="blur(revealed)" @click="quiz && !revealed && onReveal()">
       <div class="card__title">① 一句话懂</div>
-      <div class="card__content">{{ algo.summary }}</div>
+      <div class="card__hint term-note">💡 带虚线的词是术语，点一下或把鼠标放上去，就能看到大白话解释。</div>
+      <div class="card__content"><GlossaryText :text="algo.summary" :seen="termSeen" /></div>
 
       <div v-if="algo.learn" class="learn">
         <div class="learn__quick">
           <div class="learn__item">
             <span class="learn__k">🏠 生活例子</span>
-            <p class="learn__v">{{ algo.learn.life }}</p>
+            <p class="learn__v"><GlossaryText :text="algo.learn.life" :seen="termSeen" /></p>
           </div>
           <div class="learn__item">
             <span class="learn__k">🎯 为什么用</span>
-            <p class="learn__v">{{ algo.learn.why }}</p>
+            <p class="learn__v"><GlossaryText :text="algo.learn.why" :seen="termSeen" /></p>
           </div>
         </div>
 
@@ -351,18 +360,24 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
             <div class="learn__item">
               <span class="learn__k">🪜 三步思路</span>
               <ol class="learn__steps">
-                <li v-for="(st, si) in algo.learn.steps" :key="si">{{ st }}</li>
+                <li v-for="(st, si) in algo.learn.steps" :key="si">
+                  <GlossaryText :text="st" :seen="termSeen" />
+                </li>
               </ol>
             </div>
             <div class="learn__item">
               <span class="learn__k">⚠️ 常见坑</span>
               <ul class="learn__list">
-                <li v-for="(p, pi) in algo.learn.pitfalls" :key="pi">{{ p }}</li>
+                <li v-for="(p, pi) in algo.learn.pitfalls" :key="pi">
+                  <GlossaryText :text="p" :seen="termSeen" />
+                </li>
               </ul>
             </div>
             <div class="learn__memory">
               <span class="learn__k">🧠 一句话记忆</span>
-              <p class="learn__memory-text">{{ algo.learn.memory }}</p>
+              <p class="learn__memory-text">
+                <GlossaryText :text="algo.learn.memory" :seen="termSeen" />
+              </p>
             </div>
           </div>
         </details>
@@ -415,7 +430,7 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
     </details>
 
     <!-- A4：AI 时代看懂代码 · 判断 / 找错小栏目 -->
-    <section class="card ai-card">
+    <section id="step-ai" class="card ai-card">
       <div class="ai-card__head">
         <div>
           <div class="card__title">🤖 AI 时代看懂代码 · 小验收</div>
@@ -474,7 +489,7 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
       </div>
     </section>
 
-    <section v-if="algo.examples?.length" class="card" :class="blur(revealed)">
+    <section v-if="algo.examples?.length" id="step-examples" class="card" :class="blur(revealed)">
       <div class="card__title">📝 更多例子 · 验证自己懂没懂</div>
       <div class="examples">
         <div v-for="(ex, idx) in algo.examples" :key="idx" class="example">
@@ -514,10 +529,18 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 /* 四步导航：可点击跳到对应区块，窄屏横向滚动 */
 .steps {
   display: flex;
+  align-items: center;
   gap: 8px;
   overflow-x: auto;
   padding: 2px 1px 4px;
   scrollbar-width: thin;
+}
+.steps__label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  white-space: nowrap;
 }
 .steps__item {
   flex: 0 0 auto;
@@ -547,9 +570,17 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
   scroll-margin-top: 12px;
 }
 #step-idea,
+#step-viz,
 #step-code,
+#step-ai,
+#step-examples,
 #step-try {
   scroll-margin-top: 12px;
+}
+.term-note {
+  margin-top: -2px;
+  margin-bottom: 6px;
+  font-size: 12px;
 }
 .try {
   display: flex;

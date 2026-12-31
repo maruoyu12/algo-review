@@ -576,7 +576,7 @@ onBeforeUnmount(() => {
 .lr__btn--primary {
   border-color: transparent;
   background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 78%, #7c3aed) 100%);
-  color: #fff;
+  color: var(--accent-ink);
   font-weight: 750;
   box-shadow: 0 8px 16px -10px color-mix(in srgb, var(--accent) 70%, transparent);
 }

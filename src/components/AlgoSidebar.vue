@@ -176,7 +176,7 @@ const masteryDot = (id) => {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font-size: 10.5px;
   font-weight: 700;
   line-height: 16px;

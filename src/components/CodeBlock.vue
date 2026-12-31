@@ -89,6 +89,33 @@ const lineHtmls = computed(() => {
 })
 const activeLineSet = computed(() => new Set(props.highlightLines || []))
 
+// 代码字号可调：本地记住选择，适合小朋友 / 投屏 / 视力不好的场景
+const FONT_KEY = 'algo-review-codefont-v1'
+const DEFAULT_FONT_SIZE = 13
+const FONT_MIN = 11
+const FONT_MAX = 20
+const loadFontSize = () => {
+  try {
+    const n = Number(localStorage.getItem(FONT_KEY))
+    if (Number.isFinite(n) && n >= FONT_MIN && n <= FONT_MAX) return Math.round(n)
+  } catch {
+    /* ignore */
+  }
+  return DEFAULT_FONT_SIZE
+}
+const codeFontSize = ref(loadFontSize())
+const setFontSize = (n) => {
+  const next = Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(n)))
+  codeFontSize.value = next
+  try {
+    localStorage.setItem(FONT_KEY, String(next))
+  } catch {
+    /* ignore */
+  }
+}
+const changeFont = (delta) => setFontSize(codeFontSize.value + delta)
+const resetFont = () => setFontSize(DEFAULT_FONT_SIZE)
+
 const copyState = ref('')
 let copyTimer = null
 const copy = async () => {
@@ -134,7 +161,36 @@ const copy = async () => {
           {{ l.label }}
         </button>
       </div>
-      <div v-if="metaText" class="code__meta">{{ metaText }}</div>
+      <div v-if="metaText && !interactive" class="code__meta">{{ metaText }}</div>
+      <div class="code__font" role="group" aria-label="代码字号">
+        <button
+          class="code__fontbtn"
+          type="button"
+          aria-label="缩小代码字号"
+          :disabled="codeFontSize <= FONT_MIN"
+          @click="changeFont(-1)"
+        >
+          A-
+        </button>
+        <button
+          class="code__fontbtn code__fontval"
+          type="button"
+          :aria-label="`当前代码字号 ${codeFontSize} 像素，点击恢复默认`"
+          title="点击恢复默认 13px"
+          @click="resetFont"
+        >
+          {{ codeFontSize }}
+        </button>
+        <button
+          class="code__fontbtn"
+          type="button"
+          aria-label="放大代码字号"
+          :disabled="codeFontSize >= FONT_MAX"
+          @click="changeFont(1)"
+        >
+          A+
+        </button>
+      </div>
       <button
         class="code__btn"
         :class="{ 'code__btn--ok': copyState === 'ok' }"
@@ -148,7 +204,12 @@ const copy = async () => {
     <div v-if="!available.length" class="code__empty">
       这条算法目前只收录了 JS 运行版本或暂未补全多语言代码。
     </div>
-    <pre v-else class="code__pre" :class="{ 'code__pre--lines': interactive }"><code
+    <pre
+      v-else
+      class="code__pre"
+      :class="{ 'code__pre--lines': interactive }"
+      :style="{ fontSize: codeFontSize + 'px' }"
+    ><code
         v-if="interactive"
         class="hljs code__code--lines"
       ><span
@@ -198,6 +259,40 @@ const copy = async () => {
   flex-wrap: wrap;
   gap: 6px;
   margin-left: auto;
+}
+.code__font {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+.code__fontbtn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text-h);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.code__fontbtn:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+}
+.code__fontbtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.code__fontval {
+  min-width: 28px;
+  border-style: dashed;
+  color: var(--muted);
+  font-family: inherit;
 }
 .tab {
   font-size: 12px;
@@ -276,9 +371,9 @@ const copy = async () => {
   flex: 0 0 18px;
   text-align: right;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.8em;
   line-height: 1.5;
-  opacity: 0.75;
+  opacity: 0.85;
   user-select: none;
 }
 .codeline__text {

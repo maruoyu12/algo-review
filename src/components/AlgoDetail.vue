@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import CodeBlock from './CodeBlock.vue'
 import AlgoVisualizer from './AlgoVisualizer.vue'
 import { checkInputLimits, friendlyJsonError } from '../logic/input-guard'
+import { ALGORITHMS } from '../data'
+import { buildQuizQuestions } from './quizQuestions'
 import { useProgress, MASTERY_LEVELS } from '../composables/useProgress'
 
 const props = defineProps({
@@ -20,6 +22,55 @@ const outputText = ref('')
 const errorText = ref('')
 const revealed = ref(false)
 const codeDetails = ref(null)
+
+// 自测 2.0：随堂小题 + 思路 / 步骤 / 代码三层提示
+const hintLevel = ref(0) // 0 未看提示；1 思路；2 步骤；3 代码开头
+const qPicks = ref({})
+const qDone = ref({})
+const qWrong = ref({})
+const qExplain = ref({})
+
+const questions = computed(() => buildQuizQuestions(props.algo, ALGORITHMS))
+const solvedCount = computed(() => questions.value.filter((q) => qDone.value[q.id]).length)
+const codeHint = computed(() => {
+  const all = String(props.algo.code?.js ?? '')
+    .split('\n')
+    .filter((l) => l.trim())
+  const lines = all.slice(0, 7)
+  return lines.join('\n') + (all.length > 7 ? '\n  // …剩下的自己补全' : '')
+})
+
+const resetQuizWork = () => {
+  hintLevel.value = 0
+  qPicks.value = {}
+  qDone.value = {}
+  qWrong.value = {}
+  qExplain.value = {}
+}
+
+const answerQuestion = (q, oi) => {
+  if (qDone.value[q.id]) return
+  qPicks.value = { ...qPicks.value, [q.id]: oi }
+  if (oi === q.answer) {
+    qDone.value = { ...qDone.value, [q.id]: true }
+  } else {
+    const cur = qWrong.value[q.id] ?? []
+    if (!cur.includes(oi)) qWrong.value = { ...qWrong.value, [q.id]: [...cur, oi] }
+  }
+}
+
+const revealExplain = (q) => {
+  qExplain.value = { ...qExplain.value, [q.id]: true }
+}
+
+const showHint = (level) => {
+  if (level > hintLevel.value) hintLevel.value = level
+}
+
+const collapseAnswer = () => {
+  revealed.value = false
+  resetQuizWork()
+}
 
 const steps = [
   { key: 'idea', label: '① 一句话懂' },
@@ -43,6 +94,7 @@ watch(
     outputText.value = ''
     errorText.value = ''
     revealed.value = false
+    resetQuizWork()
     // 打开即记一次“复习过”（供今日复习排序用）
     markReviewed(props.algo.id)
   },
@@ -53,6 +105,7 @@ watch(
   () => props.quiz,
   (q) => {
     if (q) revealed.value = false
+    resetQuizWork()
   },
 )
 
@@ -129,11 +182,104 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
       </button>
     </div>
 
-    <div v-if="quiz" class="quizbanner">
-      <span>自测中：先自己回忆思路、复杂度和写法，再对照答案。</span>
-      <button v-if="!revealed" class="btn" type="button" @click="onReveal">显示答案</button>
-      <span v-else>已显示答案</span>
-    </div>
+    <!-- 自测 2.0：先做随堂小题，再按 思路 → 步骤 → 代码 逐层看提示，最后对照完整答案 -->
+    <section v-if="quiz" class="selftest card">
+      <div class="selftest__head">
+        <div>
+          <div class="selftest__title">🧠 自测模式 · 先自己作答，再看答案</div>
+          <p class="selftest__sub">
+            先做 {{ questions.length }} 道随堂小题；不会就按「思路 → 步骤 →
+            代码」一层一层看提示，最后再展开完整答案。
+          </p>
+        </div>
+        <span class="selftest__score">答对 {{ solvedCount }} / {{ questions.length }}</span>
+      </div>
+
+      <div class="qz">
+        <div v-for="(q, qi) in questions" :key="q.id" class="qz__item">
+          <div class="qz__prompt">
+            <span class="qz__no">{{ qi + 1 }}</span>
+            <span>{{ q.prompt }}</span>
+          </div>
+          <div class="qz__opts">
+            <button
+              v-for="(opt, oi) in q.options"
+              :key="oi"
+              class="qz__opt"
+              :class="{
+                'qz__opt--right': qDone[q.id] && oi === q.answer,
+                'qz__opt--wrong': (qWrong[q.id] || []).includes(oi),
+                'qz__opt--picked': qPicks[q.id] === oi && !qDone[q.id] && !(qWrong[q.id] || []).includes(oi),
+              }"
+              type="button"
+              :disabled="qDone[q.id] || (qWrong[q.id] || []).includes(oi)"
+              @click="answerQuestion(q, oi)"
+            >
+              <span class="qz__mark" aria-hidden="true">
+                {{ qDone[q.id] && oi === q.answer ? '✅' : (qWrong[q.id] || []).includes(oi) ? '❌' : '○' }}
+              </span>
+              <span>{{ opt }}</span>
+            </button>
+          </div>
+
+          <div v-if="qDone[q.id]" class="qz__explain qz__explain--ok" role="status">
+            ✅ 答对了！{{ q.explain }}
+          </div>
+          <div v-else-if="qExplain[q.id]" class="qz__explain" role="status">
+            💡 {{ q.explain }}
+            <span v-if="(qWrong[q.id] || []).length" class="qz__retry">（现在再选一次试试）</span>
+          </div>
+          <div v-else-if="(qWrong[q.id] || []).length" class="qz__wrong" role="status">
+            ❌ 不太对，再想一想；也可以点「不会，看解析」。
+          </div>
+          <div v-if="!qDone[q.id] && !qExplain[q.id]" class="qz__foot">
+            <button class="qz__link" type="button" @click="revealExplain(q)">不会，看解析</button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="!revealed" class="selftest__hints">
+        <div class="selftest__hints-label">需要提示？一层一层来：</div>
+        <div class="selftest__hintbtns">
+          <button class="btn" type="button" :disabled="hintLevel >= 1" @click="showHint(1)">
+            💡 思路提示
+          </button>
+          <button class="btn" type="button" :disabled="hintLevel !== 1" @click="showHint(2)">
+            🪜 步骤提示
+          </button>
+          <button class="btn" type="button" :disabled="hintLevel !== 2" @click="showHint(3)">
+            🧩 代码提示
+          </button>
+        </div>
+
+        <div v-if="hintLevel >= 1" class="selftest__hintbody">
+          💡 <strong>思路：</strong>{{ algo.summary }}
+          <template v-if="algo.learn?.life"> 生活里可以这样想：{{ algo.learn.life }}</template>
+        </div>
+        <div v-if="hintLevel >= 2" class="selftest__hintbody">
+          🪜 <strong>步骤：</strong>
+          <ol v-if="algo.learn?.steps?.length" class="selftest__steps">
+            <li v-for="(st, si) in algo.learn.steps" :key="si">{{ st }}</li>
+          </ol>
+          <template v-else> 打开下面「② 看演示」，按「下一步」一步步看它怎么走，再回来自己说一遍。 </template>
+        </div>
+        <div v-if="hintLevel >= 3" class="selftest__hintbody">
+          🧩 <strong>代码开头（先看前几行，剩下的自己补）：</strong>
+          <pre class="selftest__code"><code>{{ codeHint }}</code></pre>
+        </div>
+      </div>
+
+      <div class="selftest__actions">
+        <template v-if="!revealed">
+          <span class="selftest__tip">提示看完还是不会？可以直接看完整答案。</span>
+          <button class="btn" type="button" @click="onReveal">显示完整答案</button>
+        </template>
+        <template v-else>
+          <span class="selftest__tip">答案已展开：先对照思路和代码，再自己复述一遍。</span>
+          <button class="btn" type="button" @click="collapseAnswer">收起答案，再试一次</button>
+        </template>
+      </div>
+    </section>
 
     <!-- 四步导航：先懂思路 → 看演示 → 自己试 → 再看代码 -->
     <nav class="steps" aria-label="学习步骤">
@@ -391,6 +537,243 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 .card__content {
   color: var(--text-h);
 }
+/* 自测 2.0：随堂小题 + 分层提示 */
+.selftest {
+  border-color: var(--accent-border);
+  background:
+    radial-gradient(
+      420px 220px at 100% 0%,
+      color-mix(in srgb, var(--accent) 10%, transparent),
+      transparent 72%
+    ),
+    var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.selftest__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.selftest__title {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--text-h);
+}
+.selftest__sub {
+  margin: 4px 0 0;
+  max-width: 660px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.selftest__score {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.qz {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.qz__item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.qz__prompt {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--text-h);
+}
+.qz__no {
+  flex: 0 0 auto;
+  width: 21px;
+  height: 21px;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font-size: 12px;
+  font-weight: 700;
+}
+.qz__opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qz__opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
+  min-height: var(--control-h-sm);
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--panel);
+  color: var(--text-h);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+.qz__opt:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-bg) 55%, var(--panel));
+}
+.qz__opt:disabled {
+  cursor: default;
+}
+.qz__mark {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.qz__opt--right {
+  border-color: color-mix(in srgb, #22c55e 65%, var(--border));
+  background: color-mix(in srgb, #22c55e 12%, var(--panel));
+  font-weight: 600;
+}
+.qz__opt--wrong {
+  opacity: 0.6;
+  text-decoration: line-through;
+  border-color: color-mix(in srgb, #ef4444 40%, var(--border));
+}
+.qz__opt--picked {
+  border-color: var(--accent-border);
+}
+.qz__explain {
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent-bg) 60%, var(--panel));
+  color: var(--text-h);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+.qz__explain--ok {
+  background: color-mix(in srgb, #22c55e 12%, var(--panel));
+}
+.qz__retry {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.qz__wrong {
+  padding: 6px 9px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, #ef4444 8%, var(--panel));
+  color: var(--text-h);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.qz__foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.qz__link {
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.qz__link:hover {
+  color: var(--text-h);
+}
+.selftest__hints {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.selftest__hints-label {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text-h);
+}
+.selftest__hintbtns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.selftest__hintbtns .btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.selftest__hintbtns .btn:not(:disabled):hover {
+  border-color: var(--accent);
+}
+.selftest__hintbody {
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent-bg) 55%, var(--panel));
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+}
+.selftest__steps {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.selftest__code {
+  margin: 7px 0 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--code-bg);
+  color: var(--text-h);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre;
+}
+.selftest__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.selftest__tip {
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 .learn {
   margin-top: 12px;
   display: flex;
@@ -585,6 +968,13 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 @media (max-width: 980px) {
   .btn {
     padding: 12px 16px;
+  }
+  .qz__opt {
+    min-height: 42px;
+    padding: 10px 11px;
+  }
+  .qz__link {
+    padding: 6px 0;
   }
   .detail__title {
     font-size: 22px;

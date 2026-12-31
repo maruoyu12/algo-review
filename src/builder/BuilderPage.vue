@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as Blockly from 'blockly/core'
 import { javascriptGenerator } from 'blockly/javascript'
@@ -24,6 +24,7 @@ const hasBlocks = ref(false)
 const toolboxHint = ref(DEFAULT_TOOLBOX_HINT)
 const undoTip = ref(false)
 const undoState = ref(null)
+const activeSkills = ref([])
 let ws = null
 let resizeObserver = null
 let regenTimer = null
@@ -39,11 +40,69 @@ const currentMode = () => {
   return theme.value
 }
 
+// 根据画布上真实出现的积木推导「学会了什么」，空画布/清空/撤销后自动跟着变
+const SKILL_RULES = [
+  { key: 'order', emoji: '🧱', label: '顺序', tip: '积木一块接一块，从上往下按顺序做', types: [] },
+  {
+    key: 'loop',
+    emoji: '🔁',
+    label: '循环',
+    tip: '让一段积木重复做好多遍',
+    types: ['controls_repeat_ext', 'controls_for', 'controls_whileUntil', 'controls_forEach'],
+  },
+  { key: 'condition', emoji: '🤔', label: '条件', tip: '如果条件成立就做，不成立就走「不然」', types: ['controls_if'] },
+  {
+    key: 'variable',
+    emoji: '📦',
+    label: '变量',
+    tip: '用变量盒记住数据，随时拿来用或换新值',
+    types: ['variables_set', 'variables_get', 'math_change'],
+  },
+  {
+    key: 'array',
+    emoji: '🧺',
+    label: '数组',
+    tip: '把一串数字放进篮子，按位置取、换、交换',
+    types: ['pb_array', 'lists_length', 'lists_getIndex', 'lists_setIndex', 'pb_swap', 'lists_create_with'],
+  },
+  {
+    key: 'math',
+    emoji: '🔢',
+    label: '计算',
+    tip: '用加减乘除和取整算数字',
+    types: ['math_number', 'math_arithmetic', 'math_modulo', 'math_round'],
+  },
+  { key: 'output', emoji: '📢', label: '输出', tip: '把结果输出到右边，看看算得对不对', types: ['pb_print'] },
+]
+
 const regen = () => {
   if (!ws) return
   jsCode.value = javascriptGenerator.workspaceToCode(ws).trim()
-  hasBlocks.value = ws.getAllBlocks(false).length > 0
+  const blocks = ws.getAllBlocks(false)
+  hasBlocks.value = blocks.length > 0
+  const types = new Set(blocks.map((b) => b.type))
+  activeSkills.value = blocks.length
+    ? SKILL_RULES.filter((r) => r.key === 'order' || r.types.some((t) => types.has(t))).map(
+        ({ key, emoji, label, tip }) => ({ key, emoji, label, tip }),
+      )
+    : []
 }
+
+const growthMessage = computed(() => {
+  const keys = new Set(activeSkills.value.map((s) => s.key))
+  if (!keys.size) return ''
+  const learned = []
+  if (keys.has('loop')) learned.push('用循环重复做事')
+  if (keys.has('condition')) learned.push('用条件做判断')
+  if (keys.has('array')) learned.push('用数组管理一串数字')
+  else if (keys.has('variable')) learned.push('用变量记住中间结果')
+  if (learned.length < 2 && keys.has('math')) learned.push('做加减乘除计算')
+  if (!learned.length && keys.has('output')) learned.push('把结果输出出来')
+  const sentence = learned.slice(0, 3).join('、') || '把积木按顺序拼起来'
+  return runResult.value?.ok
+    ? `运行成功！孩子学会了${sentence}，还能自己验证结果对不对，真棒！`
+    : `已经学会了：${sentence}。点「运行」验证一下吧。`
+})
 
 const onRegenSoon = () => {
   clearTimeout(regenTimer)
@@ -304,6 +363,19 @@ const revealResultOnNarrow = () => {
             v-else
             class="panelout"
           ><code>{{ runResult.logs.length ? runResult.logs.join('\n') : '（✨ 运行成功，没有输出内容）' }}</code></pre>
+        </section>
+
+        <section v-if="activeSkills.length" class="panelcard panelcard--growth">
+          <div class="panelcard__head">
+            <div class="panelcard__title">🌱 今天学会了</div>
+            <span v-if="runResult?.ok" class="growth__done">✨ 运行成功</span>
+          </div>
+          <div class="growth__badges">
+            <span v-for="s in activeSkills" :key="s.key" class="growth__badge" :title="s.tip">
+              {{ s.emoji }} {{ s.label }}
+            </span>
+          </div>
+          <p class="growth__say">{{ growthMessage }}</p>
         </section>
 
         <section class="panelcard panelcard--muted">
@@ -790,6 +862,48 @@ const revealResultOnNarrow = () => {
 .panelcard--muted {
   background: color-mix(in srgb, var(--panel) 62%, var(--code-bg));
   box-shadow: none;
+}
+.panelcard--growth {
+  flex: 0 0 auto;
+  border-color: color-mix(in srgb, #8fcf9f 55%, var(--border));
+  background:
+    radial-gradient(180px 110px at 100% 0%, rgba(143, 207, 159, 0.16), transparent 72%),
+    var(--panel);
+}
+.growth__done {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-h);
+  background: color-mix(in srgb, #22c55e 14%, var(--panel));
+  border: 1px solid color-mix(in srgb, #22c55e 45%, var(--border));
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.growth__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.growth__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 60%, var(--code-bg));
+  color: var(--text-h);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: default;
+}
+.growth__say {
+  margin: 0;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.65;
 }
 
 /* 桌面宽屏：右侧三张卡片正好占满一屏，代码区在卡片内部滚动，运行结果永远看得见 */

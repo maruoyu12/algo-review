@@ -3,6 +3,8 @@
 // 2. 从带标记的代码里算出每个积木占用的行范围，并去掉标记还原出真正的代码
 // 3. 生成「行号 → 积木 ID」的反查表（嵌套时优先内层积木）
 // 标记里的积木 ID 先做 URI 编码，避免 Blockly 随机 ID 中的 % / * ( ) 等字符破坏标记解析
+import { Order } from 'blockly/javascript'
+
 const MARKER_RE = /\/\*__(\/?)B:(.+?)__\*\//g
 
 function decodeMarkerId(raw) {
@@ -51,7 +53,7 @@ export function parseMarkedCode(raw) {
   return { code, ranges, lineToBlock: buildLineToBlock(ranges) }
 }
 
-function buildLineToBlock(ranges, workspace) {
+export function buildLineToBlock(ranges, workspace) {
   const lineToBlock = {}
   const entries = Object.entries(ranges)
     .map(([id, r]) => {
@@ -99,4 +101,68 @@ export function generateCodeWithMap(generator, workspace) {
   }
   result.lineToBlock = buildLineToBlock(result.ranges, workspace)
   return result
+}
+
+// 面向阅读的净化版 JS：隐藏 __out / __loopLimit__ 等运行辅助细节，
+// 用标准 console.log 展示输出，交换也用更易读的解构赋值；
+// 只影响右侧展示与行号映射，不影响真正执行的追踪代码。
+export function generateDisplayCode(generator, workspace) {
+  const prevTrap = generator.INFINITE_LOOP_TRAP
+  const prevPrint = generator.forBlock['pb_print']
+  const prevSwap = generator.forBlock['pb_swap']
+  generator.INFINITE_LOOP_TRAP = ''
+  generator.forBlock['pb_print'] = (block, gen) => {
+    const expr = gen.valueToCode(block, 'TEXT', Order.NONE) || "''"
+    return `console.log(${expr});\n`
+  }
+  generator.forBlock['pb_swap'] = (block, gen) => {
+    const list = gen.valueToCode(block, 'LIST', Order.NONE) || '[]'
+    const a = gen.valueToCode(block, 'A', Order.NONE) || '0'
+    const b = gen.valueToCode(block, 'B', Order.NONE) || '0'
+    return `[${list}[${a}], ${list}[${b}]] = [${list}[${b}], ${list}[${a}]];\n`
+  }
+  try {
+    const res = generateCodeWithMap(generator, workspace)
+    // 函数参数已经在函数签名里声明了，Blockly 还会在顶部自动补一行 `var a, b;`，展示时去掉
+    const paramNames = new Set()
+    for (const block of workspace.getAllBlocks(false)) {
+      if (block.type === 'procedures_defreturn' || block.type === 'procedures_defnoreturn') {
+        for (const p of block.getVars?.() || []) paramNames.add(String(p))
+      }
+    }
+    if (!paramNames.size || !res.code) return res
+    const startLines = Object.values(res.ranges).map((r) => r.start)
+    if (!startLines.length) return res
+    const minStart = Math.min(...startLines)
+    const lines = res.code.split('\n')
+    const removed = []
+    for (let i = 0; i < minStart && i < lines.length; i++) {
+      const m = lines[i].match(/^var\s+([^;]+);\s*$/)
+      if (!m) continue
+      const names = m[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const remain = names.filter((n) => !paramNames.has(n))
+      if (remain.length === names.length) continue
+      if (remain.length) lines[i] = `var ${remain.join(', ')};`
+      else removed.push(i)
+    }
+    if (!removed.length) return res
+    const removedSet = new Set(removed)
+    const kept = lines.filter((_, i) => !removedSet.has(i))
+    let leadingBlank = 0
+    while (leadingBlank < kept.length && !kept[leadingBlank].trim()) leadingBlank++
+    const code = kept.slice(leadingBlank).join('\n')
+    const shift = (line) => line - removed.filter((i) => i < line).length - leadingBlank
+    const ranges = {}
+    for (const [id, r] of Object.entries(res.ranges)) {
+      ranges[id] = { start: shift(r.start), end: shift(r.end) }
+    }
+    return { code, ranges, lineToBlock: buildLineToBlock(ranges, workspace) }
+  } finally {
+    generator.INFINITE_LOOP_TRAP = prevTrap
+    if (prevPrint) generator.forBlock['pb_print'] = prevPrint
+    if (prevSwap) generator.forBlock['pb_swap'] = prevSwap
+  }
 }

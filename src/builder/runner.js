@@ -22,7 +22,7 @@ export function friendlyRunError(raw) {
   }
   const notDefined = msg.match(/([\p{L}\p{N}_$]+)\s+is not defined/u)
   if (notDefined) {
-    return `变量「${notDefined[1]}」尚未定义或名称拼写不一致。请在「📦 变量」分类中创建并赋值，或检查变量名是否一致。`
+    return `变量或函数「${notDefined[1]}」尚未定义或名称拼写不一致。请检查变量名、函数名是否一致，并确认函数已经定义后再调用。`
   }
   if (/Cannot read propert|undefined is not an object|null is not an object/i.test(msg)) {
     return '访问了尚未赋值或超出范围的数据。请检查数组是否包含该下标（下标从 0 开始）。'
@@ -42,36 +42,65 @@ export function friendlyRunError(raw) {
 export function runGenerated(code, { trace = false } = {}) {
   const logs = []
   const steps = []
+  const frames = []
   const preamble = 'let __loopLimit__ = 200000;\n'
   let traceTruncated = false
-  const __trace = (blockId, snapshot) => {
+  const cloneParams = (raw) => {
+    const out = {}
+    if (raw && typeof raw === 'object') {
+      for (const key of Object.keys(raw)) out[key] = cloneValue(raw[key])
+    }
+    return out
+  }
+  const __trace = (blockId, snapshot, meta) => {
     if (!trace) return
+    const event = meta && typeof meta === 'object' ? String(meta.event || '') : ''
+    if (event === 'enter') {
+      frames.push({ name: String(meta.fn || '函数'), params: cloneParams(meta.params) })
+    }
     if (steps.length >= TRACE_LIMIT) {
       traceTruncated = true
-      return
-    }
-    const vars = {}
-    try {
-      const raw = typeof snapshot === 'function' ? snapshot() : snapshot
-      if (raw && typeof raw === 'object') {
-        for (const key of Object.keys(raw)) vars[key] = cloneValue(raw[key])
+    } else {
+      const vars = {}
+      try {
+        const raw = typeof snapshot === 'function' ? snapshot() : snapshot
+        if (raw && typeof raw === 'object') {
+          for (const key of Object.keys(raw)) vars[key] = cloneValue(raw[key])
+        }
+      } catch {
+        /* 某一步读不到变量就留空，不影响继续运行 */
       }
-    } catch {
-      /* 某一步读不到变量就留空，不影响继续运行 */
+      const step = {
+        blockId: String(blockId),
+        vars,
+        frames: frames.map((f) => ({ name: f.name, params: cloneParams(f.params) })),
+      }
+      if (event) {
+        step.event = event
+        if (meta.fn != null) step.fn = String(meta.fn)
+        if (event === 'enter') step.params = cloneParams(meta.params)
+        if (event === 'return' && Object.prototype.hasOwnProperty.call(meta, 'returnValue')) {
+          step.returnValue = cloneValue(meta.returnValue)
+        }
+      }
+      steps.push(step)
     }
-    steps.push({ blockId: String(blockId), vars })
+    // 返回/结束这一步本身仍显示当前帧，记录完再弹出调用帧
+    if (event === 'return' || event === 'exit') frames.pop()
   }
   try {
     const fn = new Function('__out', '__trace', preamble + code)
     fn((x) => logs.push(fmt(x)), __trace)
-    return { ok: true, logs, error: '', steps, traceTruncated }
+    return { ok: true, logs, error: '', errorBlockId: '', steps, traceTruncated }
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e)
+    const errorBlockId = e && typeof e === 'object' && e.__pbBlockId ? String(e.__pbBlockId) : ''
     return {
       ok: false,
       logs,
       error: raw,
       friendly: friendlyRunError(raw),
+      errorBlockId,
       steps,
       traceTruncated,
     }

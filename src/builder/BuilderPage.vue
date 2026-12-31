@@ -12,7 +12,9 @@ import {
   buildToolbox,
   initBlocks,
 } from './blocks'
-import { generateCodeWithMap } from './codeMap'
+import { generateDisplayCode } from './codeMap'
+import { inspectWorkspace } from './check'
+import { generatePythonCode, loadPythonGenerator } from './python'
 import { runGenerated } from './runner'
 import { generateTracedCode } from './trace'
 import { useTheme } from '../composables/useTheme'
@@ -27,8 +29,12 @@ const { theme } = useTheme()
 const wsDiv = ref(null)
 const resultCard = ref(null)
 const jsCode = ref('')
-const runResult = ref(null) // { ok, logs, error }
+const pythonCode = ref('')
+const codeLang = ref('js')
+const runResult = ref(null) // { ok, logs, error, errorBlockId? }
 const resultStale = ref(false) // 运行后画布又被改过，提醒重新运行
+const inspectItems = ref([])
+const inspectStatus = ref('') // '' | 'issues' | 'ok'
 const hasBlocks = ref(false)
 const toolboxHint = ref(DEFAULT_TOOLBOX_HINT)
 const undoTip = ref(false)
@@ -145,8 +151,9 @@ const regen = () => {
   traceIndex.value = -1
   traceSteps.value = []
   traceTruncated.value = false
-  const generated = generateCodeWithMap(javascriptGenerator, ws)
+  const generated = generateDisplayCode(javascriptGenerator, ws)
   jsCode.value = generated.code
+  pythonCode.value = generatePythonCode(ws)
   blockRanges.value = generated.ranges
   lineToBlock.value = generated.lineToBlock
   hoverLine.value = -1
@@ -168,6 +175,11 @@ const regen = () => {
   if (hydrated) saveStateSoon()
 }
 
+const codeView = computed(() => {
+  const js = jsCode.value || '// 从左侧拖积木到这里，代码会实时生成'
+  return pythonCode.value ? { js, python: pythonCode.value } : { js }
+})
+
 // ===== 慢放执行追踪 =====
 const stopTraceTimer = () => {
   clearTimeout(traceTimer)
@@ -179,6 +191,30 @@ const traceActive = computed(() => traceIndex.value >= 0 && traceSteps.value.len
 const traceTotal = computed(() => traceSteps.value.length)
 const traceCurrent = computed(() => traceSteps.value[traceIndex.value] || null)
 const traceBlockId = computed(() => (traceActive.value ? traceCurrent.value?.blockId || '' : ''))
+const traceFrames = computed(() => traceCurrent.value?.frames || [])
+
+const formatTraceParams = (params) => {
+  const entries = Object.entries(params || {})
+  if (!entries.length) return '无参数'
+  return entries.map(([key, value]) => `${key} = ${formatTraceValue(value)}`).join('，')
+}
+
+const describeTraceStep = computed(() => {
+  const cur = traceCurrent.value
+  if (!cur) return '积木在执行中…'
+  if (cur.event === 'enter') {
+    return `调用函数「${cur.fn}」：传入参数 ${formatTraceParams(cur.params)}，进入函数体`
+  }
+  if (cur.event === 'return') {
+    return `函数「${cur.fn}」执行 return，返回值：${formatTraceValue(cur.returnValue)}`
+  }
+  if (cur.event === 'exit') {
+    return `函数「${cur.fn}」执行结束，返回调用处`
+  }
+  const top = cur.frames?.[cur.frames.length - 1]
+  const base = describeBlock(cur.blockId)
+  return top ? `在函数「${top.name}」中：${base}` : base
+})
 
 const blockVarName = (block, field = 'VAR') => {
   if (!block) return ''
@@ -247,7 +283,7 @@ const traceVarEntries = computed(() => {
     changed:
       traceIndex.value > 0 && JSON.stringify(current[key] ?? null) !== JSON.stringify(prev[key] ?? null),
   })
-  // 只展示积木里真正用到、而且已经装上值的变量：孩子会看到小舞台随着步骤一点点多起来
+  // 只展示积木里真正用到、而且已经装上值的变量，变量面板会随步骤逐步补齐
   if (ws) {
     return ws
       .getAllVariables()
@@ -352,7 +388,7 @@ watch(traceBlockId, (id) => {
     el?.classList.add('pb-trace-block')
   }
   const r = id ? blockRanges.value[id] : null
-  // 窄屏单栏时代码卡在结果卡上面，别把页面滚回去抢走慢放小舞台的视野
+  // 窄屏单栏时代码卡在结果卡上面，别把页面滚回去抢走慢放变量面板的视野
   if (r && window.innerWidth > 980) scrollCodeLine(r.start)
 })
 
@@ -381,18 +417,66 @@ const resetCodeFocus = ({ masks = true } = {}) => {
   hoverBlockId.value = ''
   hoverLine.value = -1
   codeNotice.value = ''
+  inspectStatus.value = ''
+  inspectItems.value = []
   clearTimeout(codeNoticeTimer)
+  document.querySelectorAll('.blocklyBlockCanvas .pb-error-block').forEach((el) => {
+    el.classList.remove('pb-error-block')
+  })
   if (masks) {
     hideCode.value = false
     hideBlocks.value = false
   }
 }
 
+const locateBlockById = (id, { center = true } = {}) => {
+  if (!ws || !id) return false
+  const block = ws.getBlockById(id)
+  if (!block) return false
+  codeNotice.value = ''
+  selectedBlockId.value = id
+  hoverBlockId.value = ''
+  hoverLine.value = -1
+  try {
+    ws.highlightBlock(id)
+    if (center) ws.centerOnBlock(id)
+  } catch {
+    /* 忽略居中失败 */
+  }
+  const r = blockRanges.value[id]
+  if (r) scrollCodeLine(r.start)
+  return true
+}
+
+const runInspect = () => {
+  const items = ws ? inspectWorkspace(ws) : []
+  inspectItems.value = items
+  inspectStatus.value = items.length ? 'issues' : 'ok'
+  if (items.length) locateBlockById(items[0].blockId)
+  return items
+}
+
+const dismissInspect = () => {
+  inspectStatus.value = ''
+  inspectItems.value = []
+}
+
+const markErrorBlock = (id) => {
+  document.querySelectorAll('.blocklyBlockCanvas .pb-error-block').forEach((el) => {
+    el.classList.remove('pb-error-block')
+  })
+  if (!id) return
+  const el = document.querySelector(`.blocklyBlockCanvas .blocklyDraggable[data-id="${CSS.escape(id)}"]`)
+  el?.classList.add('pb-error-block')
+}
+
 const onCodeHover = (line) => {
+  if (codeLang.value !== 'js') return
   hoverLine.value = typeof line === 'number' && line >= 0 ? line : -1
 }
 
 const onCodeClick = (line) => {
+  if (codeLang.value !== 'js') return
   if (typeof line !== 'number' || line < 0 || !hasBlocks.value) return
   if (!(jsCode.value.split('\n')[line] ?? '').trim()) return
   const id = lineToBlock.value[line]
@@ -479,103 +563,196 @@ const growthMessage = computed(() => {
     : `当前用到了：${sentence}。点「运行」验证结果。`
 })
 
-// ===== 冒泡排序分步练习：5 个步骤，每步引入一个新概念 =====
-const TASK_STEPS = [
-  {
-    key: 'array',
-    newBlock: '📚 数组',
-    title: '定义数组并赋值',
-    tip: '点左侧「📦 变量」创建变量「数组」，把「设置 数组 为 …」放到画布；再把「📚 数组」里的「数组 [ ]」放进右侧输入格，元素改为 5,3,8,2,1。',
+// ===== 分步练习：冒泡排序（5 步）与函数（4 步），每步引入一个新概念 =====
+const TASK_DEFS = {
+  bubble: {
+    tab: '冒泡排序',
+    emoji: '📘',
+    title: '冒泡排序分步练习',
+    total: 5,
+    output: '[1,2,3,5,8]',
+    goalHint: '📘 练习目标：用冒泡排序把数组 [5, 3, 8, 2, 1] 按升序排列',
+    startHint: '按 5 个步骤完成冒泡排序：定义数组 → 求长度 → 嵌套循环 → 条件交换 → 输出结果。',
+    resetMsg: '练习已重置：进入第 1 步，定义数组 [5, 3, 8, 2, 1]。',
+    doneTitle: '🎉 练习完成！排序结果：[1, 2, 3, 5, 8]',
+    doneSub: '掌握内容：数组定义 → 数组长度 → 嵌套循环 → 条件判断与交换 → 输出结果。',
+    summary:
+      '冒泡排序分步练习完成：将数组 [5, 3, 8, 2, 1] 按升序排列为 [1, 2, 3, 5, 8]。\n用到的概念：数组、数组长度、嵌套循环、条件判断、元素交换、输出。',
+    emptyTitle: '按步骤完成冒泡排序练习',
+    doneHelp: '🎉 练习完成！点「🐢 慢放看过程」逐步查看执行过程，或点「🔄 重新练习」。',
+    steps: [
+      {
+        key: 'array',
+        newBlock: '📚 数组',
+        title: '定义数组并赋值',
+        tip: '点左侧「📦 变量」创建变量「数组」，把「设置 数组 为 …」放到画布；再把「📚 数组」里的「数组 [ ]」放进右侧输入格，元素改为 5,3,8,2,1。',
+      },
+      {
+        key: 'length',
+        newBlock: '📚 数组 · 长度',
+        title: '获取数组长度',
+        tip: '点左侧「📚 数组」，把「… 的长度」拖到「设置 n 为 …」右侧输入格，并在其中放入变量「数组」，使 n = 数组.length。',
+      },
+      {
+        key: 'loop',
+        newBlock: '🔁 循环',
+        title: '构建嵌套循环',
+        tip: '点左侧「🔁 循环」，拖出「循环 … 次」：外层循环 n-1 次（控制轮数），内层循环 n-1-i 次（控制每轮比较次数），内层放入外层循环体。',
+      },
+      {
+        key: 'if',
+        newBlock: '🔀 条件判断 + 数组交换',
+        title: '条件判断与元素交换',
+        tip: '点「🔀 条件判断」拖出「如果 … 那么」，条件用「⚖️ 比较与逻辑」设置为 数组[j] > 数组[j+1]；点「📚 数组」找到「交换 … 中第 … 项与第 … 项」放进「那么」分支。',
+      },
+      {
+        key: 'print',
+        newBlock: '📢 输出',
+        title: '输出排序结果',
+        tip: '点左侧「📢 输出」，把「输出 …」接到程序末尾，放入变量「数组」，再点「▶ 运行并检查」。',
+      },
+    ],
+    demos: [
+      {
+        title: '第 1 步：定义数组并赋值',
+        blocks: [{ text: '设置 数组 为 [5, 3, 8, 2, 1]', tone: 'main' }],
+        note: '把「设置 变量 为 …」放到画布，将变量命名为 数组；把「数组 [ ]」拖进右侧输入格，点击数字改为 5,3,8,2,1。',
+      },
+      {
+        title: '第 2 步：获取数组长度',
+        blocks: [
+          { text: '设置 数组 为 [5, 3, 8, 2, 1]', tone: 'soft' },
+          { text: '设置 n 为 数组 的长度', tone: 'main' },
+        ],
+        note: '把「… 的长度」拖到「设置 n 为 …」右侧输入格，并在其中放入变量「数组」，这样 n = 数组.length。',
+      },
+      {
+        title: '第 3 步：嵌套循环',
+        blocks: [
+          { text: '循环 (n-1) 次：', tone: 'main' },
+          { text: '↳ 循环 (n-1-i) 次：', tone: 'main', indent: 22 },
+          { text: '（循环体下一步填入比较与交换）', tone: 'soft', indent: 36 },
+        ],
+        note: '外层循环控制排序轮数（n-1 轮），内层循环控制每轮比较次数（n-1-i 次）。内层循环必须放在外层循环的执行区域内。',
+      },
+      {
+        title: '第 4 步：条件判断与元素交换',
+        blocks: [
+          { text: '循环 (n-1) 次：', tone: 'soft' },
+          { text: '↳ 循环 (n-1-i) 次：', tone: 'soft', indent: 18 },
+          { text: '↳ 如果 数组[j] > 数组[j+1]：', tone: 'main', indent: 36 },
+          { text: '↳ 交换 数组 中第 j+1 项与第 j+2 项', tone: 'main', indent: 54 },
+        ],
+        note: '「如果 … 那么」放入内层循环；「交换 …」放入「那么」分支，只有当 数组[j] > 数组[j+1] 时才交换。',
+      },
+      {
+        title: '第 5 步：输出数组',
+        blocks: [
+          { text: '……（前面的排序积木）', tone: 'soft' },
+          { text: '输出 数组', tone: 'main' },
+        ],
+        note: '把「输出 …」接在程序末尾，放入变量「数组」，然后点击「▶ 运行并检查」。',
+      },
+    ],
+    focus: [['数组', '变量'], ['数组', '变量'], ['循环'], ['条件判断', '数组'], ['输出']],
   },
-  {
-    key: 'length',
-    newBlock: '📚 数组 · 长度',
-    title: '获取数组长度',
-    tip: '点左侧「📚 数组」，把「… 的长度」拖到「设置 n 为 …」右侧输入格，并在其中放入变量「数组」，使 n = 数组.length。',
+  function: {
+    tab: '函数',
+    emoji: '🧩',
+    title: '函数分步练习：参数与返回值',
+    total: 4,
+    output: '7',
+    goalHint: '🧩 练习目标：定义函数 求和(a, b)，返回 a + b，并调用输出 7',
+    startHint: '按 4 个步骤完成函数练习：定义函数 → 添加参数 → 返回 a + b → 调用并输出 7。',
+    resetMsg: '练习已重置：进入第 1 步，定义带返回值的函数「求和」。',
+    doneTitle: '🎉 练习完成！函数 求和(3, 4) 输出 7',
+    doneSub: '掌握内容：定义函数 → 添加参数 → 返回值 → 函数调用与输出。',
+    summary:
+      '函数分步练习完成：定义函数 求和(a, b)，返回 a + b，调用 求和(3, 4) 输出 7。\n用到的概念：函数定义、参数、返回值、函数调用、输出。',
+    emptyTitle: '按步骤完成函数求和练习',
+    doneHelp: '🎉 练习完成！点「🐢 慢放看过程」查看调用栈、参数和返回值，或点「🔄 重新练习」。',
+    steps: [
+      {
+        key: 'def',
+        newBlock: '🧩 函数 · 定义',
+        title: '定义函数并命名',
+        tip: '点左侧「🧩 函数」，拖出「定义函数（带返回值）」到画布；点击函数名，把名称改为「求和」。定义函数只是写下规则，不会立即执行。',
+      },
+      {
+        key: 'params',
+        newBlock: '🧩 函数 · 参数',
+        title: '为函数添加参数',
+        tip: '点击函数积木上的齿轮（设置），点「+」依次添加参数 a 和 b。参数用来接收调用时传入的数据，顺序决定传值的对应关系。',
+      },
+      {
+        key: 'return',
+        newBlock: '🔢 算术运算 · 返回值',
+        title: '返回 a + b',
+        tip: '从「🔢 算术运算」拖出「a + b」放进函数积木的「返回」输入格；把两个默认数字换成参数变量 a 和 b（在「📦 变量」分类里）。',
+      },
+      {
+        key: 'call',
+        newBlock: '🧩 函数 · 调用 + 输出',
+        title: '调用函数并输出结果',
+        tip: '从「🧩 函数」拖出带返回值的「求和」调用积木，放进「📢 输出」的「输出 …」输入格；两个参数格分别填 3 和 4，再点「▶ 运行并检查」。',
+      },
+    ],
+    demos: [
+      {
+        title: '第 1 步：定义函数并命名',
+        blocks: [{ text: '定义函数 求和（带返回值）', tone: 'main' }],
+        note: '从「🧩 函数」拖出「定义函数（带返回值）」，点击积木上的函数名，改成「求和」。注意：定义只是写规则，程序不会自动执行它。',
+      },
+      {
+        title: '第 2 步：添加参数',
+        blocks: [
+          { text: '定义函数 求和（参数：a, b）', tone: 'main' },
+          { text: '↳ 参数按顺序接收调用时传入的值', tone: 'soft', indent: 22 },
+        ],
+        note: '点击函数积木上的齿轮（设置），点「+」添加两个参数，分别命名为 a 和 b；第一个参数对应调用时的第一个实参。',
+      },
+      {
+        title: '第 3 步：返回 a + b',
+        blocks: [
+          { text: '定义函数 求和(a, b)', tone: 'soft' },
+          { text: '↳ 返回 a + b', tone: 'main', indent: 22 },
+        ],
+        note: '从「🔢 算术运算」拖出加法积木放进「返回」输入格，把左右两个数字换成参数变量 a 和 b。返回值就是函数运行后交回给调用者的结果。',
+      },
+      {
+        title: '第 4 步：调用函数并输出',
+        blocks: [
+          { text: '定义函数 求和(a, b)：返回 a + b', tone: 'soft' },
+          { text: '输出 求和(3, 4)', tone: 'main' },
+        ],
+        note: '从「🧩 函数」拖出「求和」调用积木放进「输出 …」输入格，两个参数格分别填 3 和 4，再点「▶ 运行并检查」，正确输出应为 7。',
+      },
+    ],
+    focus: [['函数'], ['函数'], ['函数', '算术运算', '变量'], ['函数', '输出']],
   },
-  {
-    key: 'loop',
-    newBlock: '🔁 循环',
-    title: '构建嵌套循环',
-    tip: '点左侧「🔁 循环」，拖出「循环 … 次」：外层循环 n-1 次（控制轮数），内层循环 n-1-i 次（控制每轮比较次数），内层放入外层循环体。',
-  },
-  {
-    key: 'if',
-    newBlock: '🔀 条件判断 + 数组交换',
-    title: '条件判断与元素交换',
-    tip: '点「🔀 条件判断」拖出「如果 … 那么」，条件用「⚖️ 比较与逻辑」设置为 数组[j] > 数组[j+1]；点「📚 数组」找到「交换 … 中第 … 项与第 … 项」放进「那么」分支。',
-  },
-  {
-    key: 'print',
-    newBlock: '📢 输出',
-    title: '输出排序结果',
-    tip: '点左侧「📢 输出」，把「输出 …」接到程序末尾，放入变量「数组」，再点「▶ 运行并检查」。',
-  },
-]
+}
 
-// 每一步点「👀 查看示例步骤」时显示的静态示意（不改画布）
-const TASK_DEMOS = [
-  {
-    title: '第 1 步：定义数组并赋值',
-    blocks: [{ text: '设置 数组 为 [5, 3, 8, 2, 1]', tone: 'main' }],
-    note: '把「设置 变量 为 …」放到画布，将变量命名为 数组；把「数组 [ ]」拖进右侧输入格，点击数字改为 5,3,8,2,1。',
-  },
-  {
-    title: '第 2 步：获取数组长度',
-    blocks: [
-      { text: '设置 数组 为 [5, 3, 8, 2, 1]', tone: 'soft' },
-      { text: '设置 n 为 数组 的长度', tone: 'main' },
-    ],
-    note: '把「… 的长度」拖到「设置 n 为 …」右侧输入格，并在其中放入变量「数组」，这样 n = 数组.length。',
-  },
-  {
-    title: '第 3 步：嵌套循环',
-    blocks: [
-      { text: '循环 (n-1) 次：', tone: 'main' },
-      { text: '↳ 循环 (n-1-i) 次：', tone: 'main', indent: 22 },
-      { text: '（循环体下一步填入比较与交换）', tone: 'soft', indent: 36 },
-    ],
-    note: '外层循环控制排序轮数（n-1 轮），内层循环控制每轮比较次数（n-1-i 次）。内层循环必须放在外层循环的执行区域内。',
-  },
-  {
-    title: '第 4 步：条件判断与元素交换',
-    blocks: [
-      { text: '循环 (n-1) 次：', tone: 'soft' },
-      { text: '↳ 循环 (n-1-i) 次：', tone: 'soft', indent: 18 },
-      { text: '↳ 如果 数组[j] > 数组[j+1]：', tone: 'main', indent: 36 },
-      { text: '↳ 交换 数组 中第 j+1 项与第 j+2 项', tone: 'main', indent: 54 },
-    ],
-    note: '「如果 … 那么」放入内层循环；「交换 …」放入「那么」分支，只有当 数组[j] > 数组[j+1] 时才交换。',
-  },
-  {
-    title: '第 5 步：输出数组',
-    blocks: [
-      { text: '……（前面的排序积木）', tone: 'soft' },
-      { text: '输出 数组', tone: 'main' },
-    ],
-    note: '把「输出 …」接在程序末尾，放入变量「数组」，然后点击「▶ 运行并检查」。',
-  },
-]
-
-const TASK_FOCUS = [['数组', '变量'], ['数组', '变量'], ['循环'], ['条件判断', '数组'], ['输出']]
-
+const taskId = ref('bubble')
+const activeTask = computed(() => TASK_DEFS[taskId.value] || TASK_DEFS.bubble)
+const taskSteps = computed(() => activeTask.value.steps)
+const taskDemos = computed(() => activeTask.value.demos)
+const taskFocus = computed(() => activeTask.value.focus)
 const taskActive = ref(false)
 const taskStep = ref(0)
 const taskDone = ref(false)
 const taskMsg = ref('')
 const taskMsgKind = ref('info')
-const taskCurrent = computed(() => TASK_STEPS[taskStep.value] ?? TASK_STEPS[0])
-const taskDemo = computed(() => TASK_DEMOS[taskStep.value] ?? TASK_DEMOS[0])
+const taskCurrent = computed(() => taskSteps.value[taskStep.value] ?? taskSteps.value[0])
+const taskDemo = computed(() => taskDemos.value[taskStep.value] ?? taskDemos.value[0])
 const activeExample = computed(() =>
   activeExampleIdx.value >= 0 ? EXAMPLES[activeExampleIdx.value] || null : null,
 )
-const taskSummaryText =
-  '冒泡排序分步练习完成：将数组 [5, 3, 8, 2, 1] 按升序排列为 [1, 2, 3, 5, 8]。\n用到的概念：数组、数组长度、嵌套循环、条件判断、元素交换、输出。'
+const taskSummaryText = computed(() => activeTask.value.summary)
 
 const taskOutputOk = () => {
   const logs = (runResult.value?.logs ?? []).map((x) => String(x).trim()).filter(Boolean)
   const last = logs.length ? logs[logs.length - 1].replace(/\s/g, '') : ''
-  return Boolean(runResult.value?.ok && last === '[1,2,3,5,8]')
+  return Boolean(runResult.value?.ok && last === activeTask.value.output)
 }
 
 const toolboxRows = () => {
@@ -587,7 +764,7 @@ const syncTaskFocus = () => {
   const rows = toolboxRows()
   rows.forEach((r) => r.classList.remove('pb-task-focus', 'pb-clue'))
   if (!taskActive.value) return
-  for (const key of TASK_FOCUS[taskStep.value] || []) {
+  for (const key of taskFocus.value[taskStep.value] || []) {
     const row = rows.find((r) => (r.textContent || '').includes(key))
     row?.classList.add('pb-task-focus')
   }
@@ -629,6 +806,122 @@ const validateTask = () => {
   }
   const varSets = byType('variables_set')
   const loops = byType('controls_repeat_ext')
+
+  if (taskId.value === 'function') {
+    const defsRet = byType('procedures_defreturn')
+    const defsNoRet = byType('procedures_defnoreturn')
+    const def = defsRet[0]
+    const needReturnDef = () => ({
+      ok: false,
+      msg: defsNoRet.length
+        ? '你放的是「不带返回值」的函数积木。本练习需要带返回值的函数：请删除它，改拖「🧩 函数」里的「定义函数（带返回值）」。'
+        : '先完成第 1 步：点左侧「🧩 函数」，拖出「定义函数（带返回值）」并命名为「求和」。',
+    })
+    switch (taskStep.value) {
+      case 0: {
+        if (!def) return needReturnDef()
+        const name = String(def.getFieldValue('NAME') ?? '').trim()
+        if (name !== '求和') {
+          return {
+            ok: false,
+            msg: `函数名现在是「${name || '未命名'}」：点击函数积木上的名称，把它改为「求和」。`,
+          }
+        }
+        return { ok: true, msg: '第 1 步完成：已定义带返回值的函数「求和」。' }
+      }
+      case 1: {
+        if (!def) return needReturnDef()
+        const params = (def.getVars?.() || []).map(String)
+        if (params.length < 2) {
+          return {
+            ok: false,
+            msg: `函数「求和」现在只有 ${params.length} 个参数：点击函数积木上的齿轮（设置），点「+」依次添加参数 a 和 b。`,
+          }
+        }
+        if (params.length > 2 || params[0] !== 'a' || params[1] !== 'b') {
+          return {
+            ok: false,
+            msg: `参数需要依次为 a、b（当前：${params.join('、')}）。点击齿轮检查参数名称和顺序。`,
+          }
+        }
+        return { ok: true, msg: '第 2 步完成：函数参数为 a 和 b。' }
+      }
+      case 2: {
+        if (!def) return needReturnDef()
+        const retRoot = inputOf(def, 'RETURN')
+        if (!retRoot) {
+          return {
+            ok: false,
+            msg: '函数还缺返回值：从「🔢 算术运算」拖出加法积木放进函数积木的「返回」输入格，并把两个数换成参数 a 和 b。',
+          }
+        }
+        const arith = descendants(retRoot).find((b) => b.type === 'math_arithmetic')
+        if (!arith) {
+          return {
+            ok: false,
+            msg: '「返回」输入格里需要放一个加法运算积木：点左侧「🔢 算术运算」，拖出加法并放入「返回」。',
+          }
+        }
+        if (arith.getFieldValue('OP') !== 'ADD') {
+          return { ok: false, msg: '返回的运算应为加法「+」：把运算下拉框改为「+」。' }
+        }
+        const names = descendants(arith)
+          .filter((b) => b.type === 'variables_get')
+          .map((b) => blockVarName(b))
+        if (!(names.includes('a') && names.includes('b'))) {
+          return {
+            ok: false,
+            msg: `加法里的变量现在是 ${names.join('、') || '空'}：请把左右两项换成函数参数「a」和「b」（可在「📦 变量」分类里找到）。`,
+          }
+        }
+        return { ok: true, msg: '第 3 步完成：函数返回 a + b。' }
+      }
+      default: {
+        const call = byType('procedures_callreturn').find((b) => (b.getProcedureCall?.() ?? '') === '求和')
+        if (!call) {
+          return {
+            ok: false,
+            msg: '还差函数调用：从「🧩 函数」拖出带返回值的「求和」调用积木，放进「📢 输出」的「输出 …」输入格。',
+          }
+        }
+        if (!byType('pb_print').some((b) => contains(inputOf(b, 'TEXT'), (x) => x === call))) {
+          return {
+            ok: false,
+            msg: '把「求和」调用积木放进「输出 …」的输入格，这样程序才会把返回值显示出来。',
+          }
+        }
+        const arg0 = inputOf(call, 'ARG0')
+        const arg1 = inputOf(call, 'ARG1')
+        const numVal = (b) => (b?.type === 'math_number' ? Number(b.getFieldValue('NUM')) : null)
+        if (numVal(arg0) !== 3 || numVal(arg1) !== 4) {
+          return {
+            ok: false,
+            msg: `把「求和」调用的两个参数格分别填为 3 和 4（当前：${numVal(arg0) ?? '空'} 和 ${numVal(arg1) ?? '空'}）。`,
+          }
+        }
+        if (!runResult.value) {
+          return { ok: false, msg: '积木已就绪，点「▶ 运行并检查」查看是否输出 7。' }
+        }
+        if (!runResult.value.ok) {
+          return {
+            ok: false,
+            msg: runResult.value.error
+              ? `运行出错：${runResult.value.error}`
+              : '点「▶ 运行并检查」查看运行结果。',
+          }
+        }
+        if (!taskOutputOk()) {
+          const logs = (runResult.value.logs ?? []).map((x) => String(x).trim()).filter(Boolean)
+          const last = logs.length ? logs[logs.length - 1] : '空'
+          return {
+            ok: false,
+            msg: `当前输出为 ${last}，还不是 7。请检查函数返回值是否为 a + b，以及调用参数是否为 3 和 4。`,
+          }
+        }
+        return { ok: true, msg: '全部完成：调用 求和(3, 4) 返回 7，函数练习完成。' }
+      }
+    }
+  }
 
   switch (taskStep.value) {
     case 0: {
@@ -770,8 +1063,13 @@ const validateTask = () => {
   }
 }
 
-const startTask = () => {
-  if (taskActive.value) return
+const startTask = (id) => {
+  if (taskActive.value) {
+    if (typeof id === 'string' && id !== taskId.value) switchTask(id)
+    return
+  }
+  const nextId = typeof id === 'string' && TASK_DEFS[id] ? id : taskId.value || 'bubble'
+  taskId.value = nextId
   taskActive.value = true
   taskStep.value = 0
   taskDone.value = false
@@ -781,9 +1079,42 @@ const startTask = () => {
   predict.value = null
   taskMsg.value = hasBlocks.value
     ? '画布上已有积木：可点「✅ 检查步骤」继续；需要帮助时点「💡 提示」或「👀 查看示例步骤」。'
-    : '按 5 个步骤完成冒泡排序：定义数组 → 求长度 → 嵌套循环 → 条件交换 → 输出结果。'
+    : activeTask.value.startHint
   taskMsgKind.value = 'info'
-  toolboxHint.value = '📘 练习目标：用冒泡排序把数组 [5, 3, 8, 2, 1] 按升序排列'
+  toolboxHint.value = activeTask.value.goalHint
+  nextTick(() => setTimeout(syncTaskFocus, 60))
+  saveStateSoon()
+}
+
+const switchTask = (id) => {
+  if (!TASK_DEFS[id] || id === taskId.value) return
+  if (!taskActive.value) {
+    startTask(id)
+    return
+  }
+  if (hasBlocks.value) {
+    const ok = window.confirm('切换练习会清空当前画布，继续吗？')
+    if (!ok) return
+  }
+  resetCodeFocus()
+  taskId.value = id
+  taskStep.value = 0
+  taskDone.value = false
+  taskDemoOpen.value = false
+  activeExampleIdx.value = -1
+  exampleModified.value = false
+  predict.value = null
+  if (ws) {
+    ws.clear()
+    regen()
+  }
+  runResult.value = null
+  resultStale.value = false
+  taskCopied.value = false
+  taskMsg.value = `已切换到「${activeTask.value.title}」：按 ${activeTask.value.total} 个步骤完成练习。`
+  taskMsgKind.value = 'info'
+  toolboxHint.value = activeTask.value.goalHint
+  scheduleFit()
   nextTick(() => setTimeout(syncTaskFocus, 60))
   saveStateSoon()
 }
@@ -810,9 +1141,9 @@ const restartTask = () => {
   activeExampleIdx.value = -1
   exampleModified.value = false
   predict.value = null
-  taskMsg.value = '练习已重置：进入第 1 步，定义数组 [5, 3, 8, 2, 1]。'
+  taskMsg.value = activeTask.value.resetMsg
   taskMsgKind.value = 'info'
-  toolboxHint.value = TASK_STEPS[0].tip
+  toolboxHint.value = taskSteps.value[0].tip
   scheduleFit()
   nextTick(() => setTimeout(syncTaskFocus, 60))
   saveStateSoon()
@@ -821,7 +1152,7 @@ const restartTask = () => {
 const checkTaskStep = () => {
   if (!ws || taskDone.value) return
   // 最后一步自动执行一次，检查最终输出
-  if (taskStep.value === TASK_STEPS.length - 1) {
+  if (taskStep.value === taskSteps.value.length - 1) {
     const hasPrint = ws.getAllBlocks(false).some((b) => b.type === 'pb_print')
     if (hasPrint && (resultStale.value || !taskOutputOk())) run()
   }
@@ -829,9 +1160,9 @@ const checkTaskStep = () => {
   taskMsg.value = res.msg
   taskMsgKind.value = res.ok ? 'ok' : 'warn'
   if (!res.ok) return
-  if (taskStep.value >= TASK_STEPS.length - 1) {
+  if (taskStep.value >= taskSteps.value.length - 1) {
     taskDone.value = true
-    toolboxHint.value = '🎉 练习完成！点「🐢 慢放看过程」逐步查看执行过程，或点「🔄 重新练习」。'
+    toolboxHint.value = activeTask.value.doneHelp
     toolboxRows().forEach((r) => r.classList.remove('pb-task-focus', 'pb-clue'))
     saveStateSoon()
     return
@@ -846,22 +1177,23 @@ const checkTaskStep = () => {
 const giveTaskClue = () => {
   const res = validateTask()
   taskMsg.value = res.ok
-    ? `✅ ${res.msg} 现在可点「${taskStep.value === TASK_STEPS.length - 1 ? '▶ 运行并检查' : '✅ 检查步骤'}」完成本步。`
+    ? `✅ ${res.msg} 现在可点「${taskStep.value === taskSteps.value.length - 1 ? '▶ 运行并检查' : '✅ 检查步骤'}」完成本步。`
     : `💡 提示：${res.msg}`
   taskMsgKind.value = res.ok ? 'ok' : 'warn'
-  const focus = TASK_FOCUS[taskStep.value] || []
+  const focus = taskFocus.value[taskStep.value] || []
   if (focus.length) pulseTaskCategory(focus[focus.length - 1])
 }
 
 const copyTaskSummary = async () => {
+  const text = taskSummaryText.value
   let ok = false
   try {
-    await navigator.clipboard.writeText(taskSummaryText)
+    await navigator.clipboard.writeText(text)
     ok = true
   } catch {
     try {
       const ta = document.createElement('textarea')
-      ta.value = taskSummaryText
+      ta.value = text
       ta.style.position = 'fixed'
       ta.style.opacity = '0'
       document.body.appendChild(ta)
@@ -886,7 +1218,7 @@ const onRegenSoon = () => {
   regenTimer = setTimeout(regen, 250)
 }
 
-// 点开左边某个分类时，在画布下方显示这个分类“是干什么的”（孩子也能秒懂）
+// 点开左边某个分类时，在画布下方显示这个分类的作用说明
 const onWorkspaceEvent = (e) => {
   if (e.type === Blockly.Events.TOOLBOX_ITEM_SELECT) {
     toolboxHint.value = TOOLBOX_HINTS[e.newItem] || DEFAULT_TOOLBOX_HINT
@@ -894,6 +1226,10 @@ const onWorkspaceEvent = (e) => {
   }
   // 移动画布、缩放、点选这些界面事件不改变积木代码，没必要反复重新生成
   if (e.isUiEvent) return
+  if (inspectStatus.value) {
+    inspectStatus.value = ''
+    inspectItems.value = []
+  }
   if (runResult.value) resultStale.value = true
   onRegenSoon()
 }
@@ -930,6 +1266,7 @@ const saveStateNow = () => {
         v: 1,
         state: Blockly.serialization.workspaces.save(ws),
         taskActive: taskActive.value,
+        taskId: taskId.value,
         taskStep: taskStep.value,
         taskDone: taskDone.value,
         activeExampleIdx: activeExampleIdx.value,
@@ -1028,8 +1365,10 @@ onMounted(() => {
       if (saved && saved.state) {
         Blockly.serialization.workspaces.load(saved.state, ws)
         restored = true
+        taskId.value = TASK_DEFS[saved.taskId] ? saved.taskId : 'bubble'
         taskActive.value = Boolean(saved.taskActive)
-        taskStep.value = Math.max(0, Math.min(TASK_STEPS.length - 1, Number(saved.taskStep) || 0))
+        const maxStep = Math.max(0, activeTask.value.total - 1)
+        taskStep.value = Math.max(0, Math.min(maxStep, Number(saved.taskStep) || 0))
         taskDone.value = Boolean(saved.taskDone)
         activeExampleIdx.value =
           Number.isInteger(saved.activeExampleIdx) &&
@@ -1061,11 +1400,19 @@ onMounted(() => {
   applyTheme()
   hydrated = true
   regen()
+  loadPythonGenerator()
+    .then(() => {
+      if (ws) pythonCode.value = generatePythonCode(ws)
+    })
+    .catch(() => {
+      /* Python 对照加载失败不影响 JS 代码与运行 */
+    })
   if (restored && ws.getAllBlocks(false).length) {
+    const taskName = activeTask.value.title
     toolboxHint.value = taskActive.value
       ? taskDone.value
-        ? '💾 上次的冒泡排序练习已完成，可以「重新练习」或去自由搭建。'
-        : '💾 已恢复上次未完成的冒泡排序练习，继续。'
+        ? `💾 上次的「${taskName}」已完成，可以「重新练习」或去自由搭建。`
+        : `💾 已恢复上次未完成的「${taskName}」，继续。`
       : '💾 已恢复上次未完成的积木。'
     scheduleFit()
   }
@@ -1128,7 +1475,7 @@ const clearCanvas = () => {
   if (!ws) return
   const hadBlocks = ws.getAllBlocks(false).length > 0
   if (hadBlocks) {
-    // 先记住清空前的积木，孩子手滑点「清空」还能一键撤销
+    // 先记住清空前的积木，误点「清空」时还能一键撤销
     try {
       undoState.value = { state: Blockly.serialization.workspaces.save(ws), hint: toolboxHint.value }
       undoTip.value = true
@@ -1183,6 +1530,8 @@ const zoomCanvas = (dir) => {
 
 const run = () => {
   if (!jsCode.value) {
+    inspectStatus.value = ''
+    inspectItems.value = []
     runResult.value = {
       ok: false,
       logs: [],
@@ -1192,30 +1541,78 @@ const run = () => {
     revealResultOnNarrow()
     return
   }
+  // 运行前先做静态检查：空输入格、未定义函数、参数不匹配、重复参数、疑似死循环
+  const issues = ws ? inspectWorkspace(ws) : []
+  if (issues.length) {
+    inspectItems.value = issues
+    inspectStatus.value = 'issues'
+    stopTraceTimer()
+    traceSteps.value = []
+    traceIndex.value = -1
+    traceTruncated.value = false
+    runResult.value = {
+      ok: false,
+      logs: [],
+      error: `运行前检查发现 ${issues.length} 个问题：已定位到第 1 个，请先修复右侧列表中的问题再运行。`,
+      errorBlockId: issues[0].blockId || '',
+      inspectBlocked: true,
+    }
+    resultStale.value = false
+    if (issues[0].blockId) {
+      locateBlockById(issues[0].blockId)
+      markErrorBlock(issues[0].blockId)
+    }
+    revealResultOnNarrow()
+    return
+  }
+  inspectStatus.value = ''
+  inspectItems.value = []
+  markErrorBlock('')
   let tracedCode = ''
+  let genError = ''
   try {
     tracedCode = ws ? generateTracedCode(ws) : ''
-  } catch {
+  } catch (e) {
+    genError = e?.message || String(e)
     tracedCode = ''
   }
-  const res = runGenerated(tracedCode || jsCode.value, { trace: true })
+  if (!tracedCode) {
+    stopTraceTimer()
+    traceSteps.value = []
+    traceIndex.value = -1
+    traceTruncated.value = false
+    runResult.value = {
+      ok: false,
+      logs: [],
+      error: `生成执行代码失败：${genError || '请检查积木结构后重试。'}`,
+    }
+    resultStale.value = false
+    revealResultOnNarrow()
+    return
+  }
+  const res = runGenerated(tracedCode, { trace: true })
   stopTraceTimer()
   traceSteps.value = res.steps || []
   traceIndex.value = -1
   traceTruncated.value = Boolean(res.traceTruncated)
   runResult.value = res.ok
-    ? { ok: true, logs: res.logs, error: '' }
+    ? { ok: true, logs: res.logs, error: '', errorBlockId: '' }
     : {
         ok: false,
         logs: res.logs,
         error: res.friendly || res.error || '运行出现错误，请检查是否有空着的输入格或写错的变量名。',
         rawError: res.error,
+        errorBlockId: res.errorBlockId || '',
       }
+  if (!res.ok && res.errorBlockId) {
+    const found = locateBlockById(res.errorBlockId, { center: window.innerWidth > 980 })
+    if (found) markErrorBlock(res.errorBlockId)
+  }
   resultStale.value = false
   revealResultOnNarrow()
 }
 
-// 窄屏单栏时结果在画布和代码下面，运行后自动滚过去让孩子看到结果
+// 窄屏单栏时结果在画布和代码下面，运行后自动滚过去显示结果
 const revealResultOnNarrow = () => {
   if (window.innerWidth > 980) return
   nextTick(() => {
@@ -1265,15 +1662,30 @@ const revealTraceOnNarrow = () => {
       <button class="builder__run" type="button" @click="run">▶ 运行</button>
     </header>
 
-    <!-- 冒泡排序分步练习：逐步引入新概念，可随时退出回自由搭建 -->
-    <section v-if="taskActive" class="taskbar" aria-label="冒泡排序分步练习">
+    <!-- 分步练习：逐步引入新概念，可切换练习或随时退出回自由搭建 -->
+    <section v-if="taskActive" class="taskbar" :aria-label="activeTask.title">
+      <div class="taskbar__tabs" role="tablist" aria-label="选择分步练习">
+        <span class="taskbar__tabsLabel">练习</span>
+        <button
+          v-for="(def, id) in TASK_DEFS"
+          :key="id"
+          class="tasktab"
+          :class="{ 'is-on': taskId === id }"
+          type="button"
+          role="tab"
+          :aria-selected="taskId === id"
+          @click="switchTask(id)"
+        >
+          {{ def.emoji }} {{ def.tab }}
+        </button>
+      </div>
       <template v-if="!taskDone">
         <div class="taskbar__main">
           <div class="taskbar__left">
             <div class="taskbar__head">
-              <span class="taskbar__emoji" aria-hidden="true">📘</span>
-              <span class="taskbar__title">冒泡排序分步练习</span>
-              <span class="taskbar__progress">第 {{ taskStep + 1 }} / {{ TASK_STEPS.length }} 步</span>
+              <span class="taskbar__emoji" aria-hidden="true">{{ activeTask.emoji }}</span>
+              <span class="taskbar__title">{{ activeTask.title }}</span>
+              <span class="taskbar__progress">第 {{ taskStep + 1 }} / {{ taskSteps.length }} 步</span>
               <span class="taskbar__new">新概念：{{ taskCurrent.newBlock }}</span>
             </div>
             <div class="taskbar__steptitle">{{ taskCurrent.title }}</div>
@@ -1281,7 +1693,7 @@ const revealTraceOnNarrow = () => {
           </div>
           <div class="taskbar__actions">
             <button class="taskbtn taskbtn--primary" type="button" @click="checkTaskStep">
-              {{ taskStep === TASK_STEPS.length - 1 ? '▶ 运行并检查' : '✅ 检查步骤' }}
+              {{ taskStep === taskSteps.length - 1 ? '▶ 运行并检查' : '✅ 检查步骤' }}
             </button>
             <button
               class="taskbtn"
@@ -1307,7 +1719,7 @@ const revealTraceOnNarrow = () => {
         </div>
         <div class="taskbar__dots" aria-hidden="true">
           <span
-            v-for="(s, i) in TASK_STEPS"
+            v-for="(s, i) in taskSteps"
             :key="s.key"
             class="taskbar__dot"
             :class="{ 'is-done': i < taskStep, 'is-now': i === taskStep }"
@@ -1315,9 +1727,9 @@ const revealTraceOnNarrow = () => {
         </div>
       </template>
       <div v-else class="taskbar__done">
-        <div class="taskbar__doneTitle">🎉 练习完成！排序结果：[1, 2, 3, 5, 8]</div>
+        <div class="taskbar__doneTitle">{{ activeTask.doneTitle }}</div>
         <div class="taskbar__doneSub">
-          掌握内容：数组定义 → 数组长度 → 嵌套循环 → 条件判断与交换 → 输出结果。
+          {{ activeTask.doneSub }}
         </div>
         <div class="taskbar__actions">
           <button class="taskbtn taskbtn--primary" type="button" @click="restartTask">🔄 重新练习</button>
@@ -1341,7 +1753,7 @@ const revealTraceOnNarrow = () => {
             <div class="builder__emptyhintCard">
               <div class="builder__emptyhintEmoji">🧸</div>
               <div class="builder__emptyhintTitle">
-                {{ taskActive ? '按步骤完成冒泡排序练习' : '从左侧积木面板拖拽积木到画布' }}
+                {{ taskActive ? activeTask.emptyTitle : '从左侧积木面板拖拽积木到画布' }}
               </div>
               <div class="builder__emptyhintSub">
                 {{
@@ -1432,7 +1844,7 @@ const revealTraceOnNarrow = () => {
       <aside class="builder__panel">
         <section class="panelcard panelcard--code">
           <div class="panelcard__head panelcard__head--code">
-            <div class="panelcard__title">📝 生成的 JavaScript</div>
+            <div class="panelcard__title">📝 代码对照</div>
             <div class="codetools">
               <button
                 class="codetool"
@@ -1455,12 +1867,16 @@ const revealTraceOnNarrow = () => {
             </div>
           </div>
           <div v-if="codeNotice" class="codehint codehint--warn" role="status">{{ codeNotice }}</div>
+          <div v-else-if="codeLang === 'python'" class="codehint codehint--readonly">
+            🐍 Python 为只读对照，不参与运行；点击「▶ 运行」始终执行 JavaScript 版本。
+          </div>
           <div v-else-if="hasBlocks && !hideCode" class="codehint">
             🔗 点一行代码或一个积木，两边互相对应高亮
           </div>
           <div class="codewrap">
             <CodeBlock
-              :code="jsCode || '// 从左侧拖积木到这里，代码会实时生成'"
+              v-model:lang="codeLang"
+              :code="codeView"
               interactive
               :highlight-lines="activeCodeLines"
               @line-click="onCodeClick"
@@ -1478,6 +1894,43 @@ const revealTraceOnNarrow = () => {
         </section>
 
         <section
+          v-if="inspectStatus"
+          class="panelcard panelcard--inspect"
+          :class="{ 'panelcard--inspectOk': inspectStatus === 'ok' }"
+          aria-label="运行前检查"
+        >
+          <div class="panelcard__head">
+            <div class="panelcard__title">
+              🔎 运行前检查
+              <span v-if="inspectStatus === 'issues'" class="inspect__count"
+                >{{ inspectItems.length }} 个问题</span
+              >
+            </div>
+            <button class="codetool" type="button" @click="dismissInspect">收起</button>
+          </div>
+          <p v-if="inspectStatus === 'ok'" class="inspect__pass">
+            ✅ 运行前检查通过：没有发现空输入格、未定义函数或疑似死循环。
+          </p>
+          <template v-else>
+            <p class="inspect__lead">先修复下面的结构问题，再运行程序：</p>
+            <div class="inspectlist">
+              <button
+                v-for="(item, i) in inspectItems"
+                :key="i"
+                class="inspectitem"
+                type="button"
+                :title="item.message"
+                @click="locateBlockById(item.blockId)"
+              >
+                <span class="inspectitem__no">{{ i + 1 }}</span>
+                <span class="inspectitem__msg">{{ item.message }}</span>
+                <span class="inspectitem__go">定位 →</span>
+              </button>
+            </div>
+          </template>
+        </section>
+
+        <section
           ref="resultCard"
           class="panelcard panelcard--result"
           :class="{ 'panelcard--traced': traceActive }"
@@ -1485,6 +1938,14 @@ const revealTraceOnNarrow = () => {
           <div class="panelcard__head">
             <div class="panelcard__title">🍭 运行结果</div>
             <div class="resulttools">
+              <button
+                class="codetool"
+                type="button"
+                title="运行前检查：空输入格、未定义函数、重复参数、疑似死循环"
+                @click="runInspect"
+              >
+                🔎 检查
+              </button>
               <button
                 v-if="activeExample?.modify"
                 class="codetool"
@@ -1508,11 +1969,23 @@ const revealTraceOnNarrow = () => {
               >
                 🐢 慢放看过程
               </button>
-              <span v-if="runResult && resultStale" class="panelstale">🔄 积木已修改，请重新运行刷新结果</span>
+              <span v-if="runResult && resultStale" class="panelstale"
+                >🔄 积木已修改，请重新运行刷新结果</span
+              >
             </div>
           </div>
           <div v-if="!runResult" class="panelhint">尚未运行，点击右上角「▶ 运行」查看输出。</div>
-          <div v-else-if="runResult.error" class="panelerror">{{ runResult.error }}</div>
+          <div v-else-if="runResult.error" class="panelerror">
+            <div class="panelerror__text">{{ runResult.error }}</div>
+            <button
+              v-if="runResult.errorBlockId"
+              class="taskbtn taskbtn--small panelerror__locate"
+              type="button"
+              @click="locateBlockById(runResult.errorBlockId)"
+            >
+              🎯 定位出错积木
+            </button>
+          </div>
           <template v-else>
             <pre
               class="panelout"
@@ -1539,7 +2012,21 @@ const revealTraceOnNarrow = () => {
               </div>
               <div class="tracebox__now">
                 <span class="tracebox__dot" aria-hidden="true"></span>
-                <span>{{ describeBlock(traceCurrent?.blockId) }}</span>
+                <span>{{ describeTraceStep }}</span>
+              </div>
+              <div v-if="traceFrames.length" class="tracebox__stack">
+                <div class="tracebox__stackTitle">调用栈（外层 → 当前函数）</div>
+                <div class="tracesframeList">
+                  <div
+                    v-for="(frame, i) in traceFrames"
+                    :key="i"
+                    class="traceframe"
+                    :class="{ 'is-top': i === traceFrames.length - 1 }"
+                  >
+                    <span class="traceframe__name">{{ frame.name }}</span>
+                    <span class="traceframe__params">({{ formatTraceParams(frame.params) }})</span>
+                  </div>
+                </div>
               </div>
               <div class="tracebox__vars">
                 <div
@@ -1583,12 +2070,83 @@ const revealTraceOnNarrow = () => {
               左侧按「循环 / 条件判断 / 变量 / 数组 / 算术运算 / 比较与逻辑 / 函数 /
               输出」分类，拖入积木即可查看对应说明
             </li>
-            <li>需要引导时点底部「🎯 分步练习」，按 5 步完成冒泡排序；自由搭建点「🧱 自由搭建」</li>
-            <li>点击「📚 示例」加载完整算法，先预测输出，再运行对照，也可点「🔧 修改数据」观察输入变化</li>
-            <li>运行后点「🐢 慢放看过程」，可逐块查看执行顺序、变量值和对应代码行</li>
+            <li>
+              点底部「🎯 分步练习」可切换「冒泡排序（5 步）」或「函数（4 步）」；函数练习会走完 定义函数 →
+              参数 → 返回值 → 调用输出，自由搭建点「🧱 自由搭建」
+            </li>
+            <li>点击「📚 示例」加载完整算法，先预测输出，再运行对照；也可点「🔧 修改数据」观察输入变化</li>
+            <li>
+              代码面板支持 JavaScript / Python 对照并复制当前语言代码；Python 只读不运行，运行始终执行
+              JavaScript 版本
+            </li>
+            <li>
+              点「🔎
+              检查」或直接运行会做运行前检查（空输入格、未定义函数、参数不匹配、重复参数、疑似死循环）；报错会定位并高亮出错积木
+            </li>
+            <li>
+              运行后点「🐢
+              慢放看过程」，可逐块查看执行顺序、对应代码行、变量值，以及函数的调用栈、参数和返回值
+            </li>
             <li>画布可拖动空白处平移、滚轮缩放；积木偏离视野时点「✨ 适应画布」</li>
             <li>积木会自动保存在当前浏览器，刷新或离开后仍可继续编辑</li>
           </ul>
+          <div class="glossary">
+            <div class="glossary__title">🧠 术语卡：术语 ↔ JS / Python 关键字 ↔ 一句话解释</div>
+            <div class="glossary__list">
+              <div class="glossary__row">
+                <span class="glossary__term">变量</span>
+                <span class="glossary__kw"><code>JS: let / const</code><code>Python: 名字 = 值</code></span>
+                <span class="glossary__desc">给数据起个名字保存起来，之后可以读取或重新赋值。</span>
+              </div>
+              <div class="glossary__row">
+                <span class="glossary__term">循环</span>
+                <span class="glossary__kw"><code>JS: for / while</code><code>Python: for / while</code></span>
+                <span class="glossary__desc">重复执行一段语句，直到次数用尽或条件不再成立。</span>
+              </div>
+              <div class="glossary__row">
+                <span class="glossary__term">条件判断</span>
+                <span class="glossary__kw"
+                  ><code>JS: if / else</code><code>Python: if / elif / else</code></span
+                >
+                <span class="glossary__desc">条件成立时执行「那么」分支，否则执行「否则」分支。</span>
+              </div>
+              <div class="glossary__row">
+                <span class="glossary__term">函数</span>
+                <span class="glossary__kw"
+                  ><code>JS: function 名字(参数) { }</code><code>Python: def 名字(参数):</code></span
+                >
+                <span class="glossary__desc"
+                  >把一段逻辑封装成可复用的规则；定义函数只是写下规则，调用时才会执行。</span
+                >
+              </div>
+              <div class="glossary__row">
+                <span class="glossary__term">参数</span>
+                <span class="glossary__kw"
+                  ><code>JS: function 求和(a, b)</code><code>Python: def 求和(a, b):</code></span
+                >
+                <span class="glossary__desc">函数接收输入数据的变量，调用时按顺序把实参传进来。</span>
+              </div>
+              <div class="glossary__row">
+                <span class="glossary__term">返回值</span>
+                <span class="glossary__kw"><code>JS: return 结果</code><code>Python: return 结果</code></span>
+                <span class="glossary__desc"
+                  >函数运行结束后交回给调用者的结果，可以被其他表达式继续使用。</span
+                >
+              </div>
+              <div class="glossary__row">
+                <span class="glossary__term">数组与下标</span>
+                <span class="glossary__kw"><code>JS: 数组[下标]</code><code>Python: 列表[下标]</code></span>
+                <span class="glossary__desc">按位置存放多个数据；两种语言的下标都从 0 开始。</span>
+              </div>
+              <div class="glossary__row">
+                <span class="glossary__term">调用栈</span>
+                <span class="glossary__kw"><code>JS / Python 调试器概念</code></span>
+                <span class="glossary__desc"
+                  >记录函数一层层调用关系的列表；慢放面板会显示当前帧、参数和返回值。</span
+                >
+              </div>
+            </div>
+          </div>
         </details>
       </aside>
     </div>
@@ -1979,6 +2537,44 @@ const revealTraceOnNarrow = () => {
     color-mix(in srgb, var(--panel) 88%, var(--accent-bg));
   z-index: 1;
 }
+.taskbar__tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.taskbar__tabsLabel {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  margin-right: 2px;
+}
+.tasktab {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  padding: 3px 10px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.12s ease;
+}
+.tasktab:hover {
+  border-color: var(--accent-border);
+  transform: translateY(-1px);
+}
+.tasktab.is-on {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font-weight: 750;
+}
 .taskbar__main {
   display: flex;
   align-items: center;
@@ -2076,6 +2672,11 @@ const revealTraceOnNarrow = () => {
   border-style: dashed;
   background: transparent;
   color: var(--muted);
+}
+.taskbtn--small {
+  min-height: 26px;
+  padding: 3px 10px;
+  font-size: 11.5px;
 }
 .taskbar__msg {
   padding: 6px 10px;
@@ -2423,6 +3024,99 @@ const revealTraceOnNarrow = () => {
   border-radius: 9px;
   padding: 4px 8px;
 }
+.codehint--readonly {
+  color: var(--text-h);
+  background: color-mix(in srgb, #7f9cff 10%, var(--panel));
+  border: 1px dashed color-mix(in srgb, #7f9cff 42%, var(--border));
+  border-radius: 9px;
+  padding: 4px 8px;
+}
+.panelcard--inspect {
+  border-color: color-mix(in srgb, #e6a23c 48%, var(--border));
+  background: color-mix(in srgb, #f59e0b 7%, var(--panel));
+  max-height: 200px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.panelcard--inspectOk {
+  border-color: color-mix(in srgb, #22c55e 45%, var(--border));
+  background: color-mix(in srgb, #22c55e 8%, var(--panel));
+}
+.inspect__count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #f59e0b 18%, var(--panel));
+  border: 1px solid color-mix(in srgb, #f59e0b 42%, var(--border));
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-h);
+}
+.inspect__lead,
+.inspect__pass {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.inspect__pass {
+  color: var(--text-h);
+  font-weight: 650;
+}
+.inspectlist {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.inspectitem {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  padding: 6px 8px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.inspectitem:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+.inspectitem__no {
+  flex: 0 0 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.inspectitem__msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inspectitem__go {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .codewrap {
   position: relative;
   flex: 1 1 0;
@@ -2715,6 +3409,53 @@ const revealTraceOnNarrow = () => {
   background: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
 }
+.tracebox__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-border);
+  background: color-mix(in srgb, var(--accent-bg) 50%, var(--panel));
+}
+.tracebox__stackTitle {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.tracesframeList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.traceframe {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.traceframe.is-top {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font-weight: 700;
+}
+.traceframe__params {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.traceframe.is-top .traceframe__params {
+  color: inherit;
+}
 .tracebox__vars {
   display: flex;
   flex-wrap: wrap;
@@ -2990,6 +3731,18 @@ const revealTraceOnNarrow = () => {
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.panelerror__text {
+  width: 100%;
+}
+.panelerror__locate {
+  color: var(--text-h);
+  border-color: rgba(224, 122, 110, 0.55);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
 }
 .paneltips {
   list-style: none;
@@ -3014,6 +3767,58 @@ const revealTraceOnNarrow = () => {
   color: var(--accent);
   font-size: 11px;
   line-height: 1.9;
+}
+.glossary {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.glossary__title {
+  color: var(--text-h);
+  font-size: 12px;
+  font-weight: 750;
+}
+.glossary__list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.glossary__row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 3px 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 72%, var(--code-bg));
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.glossary__term {
+  color: var(--text-h);
+  font-weight: 750;
+}
+.glossary__kw {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+}
+.glossary__kw code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  color: var(--text-h);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.glossary__desc {
+  grid-column: 1 / -1;
+  color: var(--muted);
 }
 
 /* ===== Blockly 画布内部：浅色积木配暖棕文字、奶油输入框 ===== */
@@ -3052,6 +3857,13 @@ const revealTraceOnNarrow = () => {
 .builder :deep(.blocklyDraggable.pb-trace-block > .blocklyPath) {
   stroke: var(--accent);
   stroke-width: 2.5px;
+}
+.builder :deep(.blocklyDraggable.pb-error-block) {
+  filter: drop-shadow(0 0 6px rgba(224, 100, 84, 0.75));
+}
+.builder :deep(.blocklyDraggable.pb-error-block > .blocklyPath) {
+  stroke: #d96854;
+  stroke-width: 2.8px;
 }
 /* 分步练习模式：把当前步骤用不到的分类轻轻压暗，用到的那一类亮起来 */
 .builder--task :deep(.blocklyTreeRow) {

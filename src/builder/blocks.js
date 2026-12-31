@@ -138,7 +138,7 @@ export function initBlocks() {
       .map((s) => s.trim())
       .filter(Boolean)
       .map((s) => (/^-?\d+(\.\d+)?$/.test(s) ? s : gen.quote_(s)))
-    return [`[${items.join(', ')}]`, Order.NONE]
+    return [`[${items.join(', ')}]`, Order.ATOMIC]
   }
 
   // 交换：三行临时变量交换（每个积木一个唯一临时名，避免作用域冲突）
@@ -466,7 +466,70 @@ export function buildBubbleTask(ws, upTo = 5) {
   return print
 }
 
-export function buildTaskStep(ws, stepNumber) {
+// 函数分步练习：定义 求和(a, b) → 添加参数 → 返回 a + b → 调用并输出
+// upTo: 1..4；函数示例等于 upTo=4
+export function buildFunctionTask(ws, upTo = 4) {
+  const va = ensureVar(ws, 'a')
+  const vb = ensureVar(ws, 'b')
+  const def = {
+    type: 'procedures_defreturn',
+    id: 'fdef',
+    x: 24,
+    y: 24,
+    fields: { NAME: '求和' },
+    extraState: {},
+  }
+  if (upTo >= 2) {
+    def.extraState.params = [
+      { name: 'a', id: va },
+      { name: 'b', id: vb },
+    ]
+  }
+  if (upTo >= 3) {
+    def.inputs = {
+      RETURN: {
+        block: {
+          type: 'math_arithmetic',
+          id: 'fadd',
+          fields: { OP: 'ADD' },
+          inputs: {
+            A: { block: { type: 'variables_get', id: 'fva', fields: { VAR: { id: va } } } },
+            B: { block: { type: 'variables_get', id: 'fvb', fields: { VAR: { id: vb } } } },
+          },
+        },
+      },
+    }
+  }
+  Blockly.serialization.blocks.append(def, ws)
+  if (upTo < 4) return
+
+  const printJson = {
+    type: 'pb_print',
+    id: 'fprint',
+    x: 24,
+    y: 260,
+    inputs: {
+      TEXT: {
+        block: {
+          type: 'procedures_callreturn',
+          id: 'fcall',
+          extraState: { name: '求和', params: ['a', 'b'] },
+          inputs: {
+            ARG0: { block: { type: 'math_number', id: 'farg0', fields: { NUM: 3 } } },
+            ARG1: { block: { type: 'math_number', id: 'farg1', fields: { NUM: 4 } } },
+          },
+        },
+      },
+    },
+  }
+  Blockly.serialization.blocks.append(printJson, ws)
+}
+
+export function buildTaskStep(ws, stepNumber, taskId = 'bubble') {
+  if (taskId === 'function') {
+    buildFunctionTask(ws, Math.max(1, Math.min(4, Number(stepNumber) || 1)))
+    return
+  }
   buildBubbleTask(ws, Math.max(1, Math.min(5, Number(stepNumber) || 1)))
 }
 
@@ -736,6 +799,33 @@ export const EXAMPLES = [
       seq(setPos, whileBlk)
       seq(whileBlk, print)
       setArr.moveBy(20, 20)
+    },
+  },
+  {
+    name: '函数示例：求和',
+    hint: '函数：定义函数 求和(a, b) 返回 a + b；调用时参数 a 得到 3、b 得到 4，返回值 7，再交给输出积木。',
+    predict: {
+      q: '先预测：定义函数 求和(a, b) 返回 a + b，然后调用 输出 求和(3, 4)，程序会输出什么？',
+      options: ['7', '34', '什么也不输出（只定义函数）'],
+      answer: 0,
+      explain:
+        '定义函数只是写下规则，不会立即执行；调用 求和(3, 4) 时参数 a=3、b=4，返回 3+4=7，再由输出积木输出 7。',
+    },
+    modify: {
+      label: '🔧 修改数据：调用参数改为 10 和 20',
+      tip: '已修改：调用改为 求和(10, 20)。预测输出后再点击「▶ 运行」。',
+      run(ws) {
+        const call = ws
+          .getBlocksByType('procedures_callreturn', false)
+          .find((b) => b.getProcedureCall?.() === '求和')
+        const arg0 = call?.getInputTargetBlock?.('ARG0')
+        const arg1 = call?.getInputTargetBlock?.('ARG1')
+        if (arg0?.type === 'math_number') arg0.setFieldValue('10', 'NUM')
+        if (arg1?.type === 'math_number') arg1.setFieldValue('20', 'NUM')
+      },
+    },
+    build(ws) {
+      buildFunctionTask(ws, 4)
     },
   },
 ]

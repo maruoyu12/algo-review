@@ -20,8 +20,10 @@ const props = defineProps({
   // 逐行互动模式（积木编程页用）：显示行号，高亮对应行，点击/悬停向父组件抛出事件
   interactive: { type: Boolean, default: false },
   highlightLines: { type: Array, default: () => [] },
+  // 可选受控语言（v-model:lang）；不传时组件内部自己切换
+  lang: { type: String, default: undefined },
 })
-const emit = defineEmits(['line-click', 'line-hover'])
+const emit = defineEmits(['line-click', 'line-hover', 'update:lang'])
 
 const LANGS = [
   { id: 'js', label: 'JS', hl: 'javascript' },
@@ -49,23 +51,35 @@ const metaText = computed(() => {
   return `已提供：${a}（其余语言暂无实现）`
 })
 
-const lang = ref('js')
+const innerLang = ref('js')
+const activeLang = computed(() => {
+  const ids = available.value.map((x) => x.id)
+  if (props.lang && ids.includes(props.lang)) return props.lang
+  return ids.includes(innerLang.value) ? innerLang.value : (ids[0] ?? 'js')
+})
+const setLang = (id) => {
+  innerLang.value = id
+  emit('update:lang', id)
+}
 watch(
   () => props.code,
   () => {
     const ids = available.value.map((x) => x.id)
-    lang.value = ids.includes('js') ? 'js' : (ids[0] ?? 'js')
+    if (!ids.length) return
+    const next = ids.includes(innerLang.value) ? innerLang.value : ids.includes('js') ? 'js' : ids[0]
+    innerLang.value = next
+    if (props.lang !== undefined && props.lang !== next) emit('update:lang', next)
   },
   { immediate: true },
 )
 
-const currentCode = computed(() => codeMap.value?.[lang.value] ?? '')
+const currentCode = computed(() => codeMap.value?.[activeLang.value] ?? '')
 
 const escapeHtml = (s) =>
   String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
 const highlighted = computed(() => {
-  const l = LANGS.find((x) => x.id === lang.value)
+  const l = LANGS.find((x) => x.id === activeLang.value)
   if (!l) return escapeHtml(currentCode.value)
   try {
     return hljs.highlight(currentCode.value, { language: l.hl }).value
@@ -74,10 +88,11 @@ const highlighted = computed(() => {
   }
 })
 
-// 互动模式：逐行单独高亮，避免跨行 span 把行结构打散
+// 互动模式：逐行单独高亮，避免跨行 span 把行结构打散；只有当前是 JS 时允许点击/悬停联动
+const canInteract = computed(() => props.interactive && activeLang.value === 'js')
 const lineHtmls = computed(() => {
   if (!props.interactive) return []
-  const l = LANGS.find((x) => x.id === lang.value)
+  const l = LANGS.find((x) => x.id === activeLang.value)
   return currentCode.value.split('\n').map((line) => {
     if (!line) return ''
     try {
@@ -87,7 +102,7 @@ const lineHtmls = computed(() => {
     }
   })
 })
-const activeLineSet = computed(() => new Set(props.highlightLines || []))
+const activeLineSet = computed(() => new Set(canInteract.value ? props.highlightLines || [] : []))
 
 // 代码字号可调：本地记住选择，适合小朋友 / 投屏 / 视力不好的场景
 const FONT_KEY = 'algo-review-codefont-v1'
@@ -155,8 +170,8 @@ const copy = async () => {
           :key="l.id"
           class="tab"
           type="button"
-          :class="{ 'tab--active': l.id === lang }"
-          @click="lang = l.id"
+          :class="{ 'tab--active': l.id === activeLang }"
+          @click="setLang(l.id)"
         >
           {{ l.label }}
         </button>
@@ -207,7 +222,7 @@ const copy = async () => {
     <pre
       v-else
       class="code__pre"
-      :class="{ 'code__pre--lines': interactive }"
+      :class="{ 'code__pre--lines': interactive, 'code__pre--readonly': interactive && !canInteract }"
       :style="{ fontSize: codeFontSize + 'px' }"
     ><code
         v-if="interactive"
@@ -216,11 +231,11 @@ const copy = async () => {
           v-for="(html, i) in lineHtmls"
           :key="i"
           class="codeline"
-          :class="{ 'codeline--active': activeLineSet.has(i) }"
+          :class="{ 'codeline--active': activeLineSet.has(i), 'codeline--static': !canInteract }"
           :data-line="i"
-          @click="emit('line-click', i)"
-          @mouseenter="emit('line-hover', i)"
-          @mouseleave="emit('line-hover', -1)"
+          @click="canInteract && emit('line-click', i)"
+          @mouseenter="canInteract && emit('line-hover', i)"
+          @mouseleave="canInteract && emit('line-hover', -1)"
         ><span class="codeline__no" aria-hidden="true">{{ i + 1 }}</span><span class="codeline__text" v-html="html || ' '"></span
         ></span></code><code v-else class="hljs" v-html="highlighted"></code></pre>
   </div>
@@ -366,6 +381,12 @@ const copy = async () => {
 .codeline--active {
   background: color-mix(in srgb, var(--accent-bg) 88%, #ffd7a8 12%);
   border-left-color: var(--accent);
+}
+.codeline--static {
+  cursor: default;
+}
+.codeline--static:hover {
+  background: transparent;
 }
 .codeline__no {
   flex: 0 0 18px;

@@ -97,11 +97,7 @@ function buildBfs(trace) {
       at: 0,
       tag: 'BFS · 队列',
       prompt: `起点「${start}」入队后，第一个出队访问的是谁？`,
-      options: makeOptions(
-        `${start}（起点最先入队）`,
-        '离起点最近的邻居先出队',
-        true,
-      ),
+      options: makeOptions(`${start}（起点最先入队）`, '离起点最近的邻居先出队', true),
       hint: '队列是先进先出：起点最先入队，所以最先出队。',
       success: `对！队列先进先出，起点「${start}」第一个被访问。`,
     },
@@ -118,11 +114,7 @@ function buildBfs(trace) {
       at: 1,
       tag: 'BFS · 队列',
       prompt: `访问完「${start}」后，队列里排着 [${queue.join(', ')}]。下一个出队访问的是谁？`,
-      options: makeOptions(
-        `${first}（排在队头）`,
-        `${second}（排在后面）`,
-        false,
-      ),
+      options: makeOptions(`${first}（排在队头）`, `${second}（排在后面）`, false),
       hint: '队列从队头出队：排在最左边的先被访问，后面的要继续排队。',
       success: `对！「${first}」排在队头，先出队；同一层访问完才轮到下一层。`,
     })

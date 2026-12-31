@@ -66,9 +66,12 @@ const entries = [
   justify-content: center;
   padding: 28px 18px;
   background:
-    radial-gradient(640px 340px at 10% 0%, color-mix(in srgb, var(--accent) 15%, transparent), transparent 65%),
-    radial-gradient(620px 360px at 95% 100%, rgba(244, 180, 120, 0.16), transparent 62%),
-    var(--bg);
+    radial-gradient(
+      640px 340px at 10% 0%,
+      color-mix(in srgb, var(--accent) 15%, transparent),
+      transparent 65%
+    ),
+    radial-gradient(620px 360px at 95% 100%, rgba(244, 180, 120, 0.16), transparent 62%), var(--bg);
   color: var(--text);
 }
 .welcome__inner {
@@ -130,7 +133,10 @@ const entries = [
   font-family: inherit;
   cursor: pointer;
   box-shadow: var(--shadow);
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  transition:
+    transform 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 .entrycard:hover {
   transform: translateY(-3px);
@@ -139,14 +145,12 @@ const entries = [
 .entrycard--lavender {
   border-color: color-mix(in srgb, #7c3aed 28%, var(--border));
   background:
-    radial-gradient(220px 150px at 100% 0%, rgba(124, 58, 237, 0.14), transparent 70%),
-    var(--panel);
+    radial-gradient(220px 150px at 100% 0%, rgba(124, 58, 237, 0.14), transparent 70%), var(--panel);
 }
 .entrycard--butter {
   border-color: color-mix(in srgb, #e8946f 34%, var(--border));
   background:
-    radial-gradient(220px 150px at 100% 0%, rgba(255, 190, 140, 0.22), transparent 70%),
-    var(--panel);
+    radial-gradient(220px 150px at 100% 0%, rgba(255, 190, 140, 0.22), transparent 70%), var(--panel);
 }
 .entrycard:hover {
   border-color: var(--accent);
@@ -205,8 +209,7 @@ const entries = [
   :root:not([data-theme='light']) .welcome {
     background:
       radial-gradient(640px 340px at 10% 0%, rgba(192, 132, 252, 0.16), transparent 65%),
-      radial-gradient(620px 360px at 95% 100%, rgba(244, 180, 120, 0.1), transparent 62%),
-      var(--bg);
+      radial-gradient(620px 360px at 95% 100%, rgba(244, 180, 120, 0.1), transparent 62%), var(--bg);
   }
   :root:not([data-theme='light']) .entrycard--butter .entrycard__cta {
     color: #ffb08c;
@@ -215,8 +218,7 @@ const entries = [
 :root[data-theme='dark'] .welcome {
   background:
     radial-gradient(640px 340px at 10% 0%, rgba(192, 132, 252, 0.16), transparent 65%),
-    radial-gradient(620px 360px at 95% 100%, rgba(244, 180, 120, 0.1), transparent 62%),
-    var(--bg);
+    radial-gradient(620px 360px at 95% 100%, rgba(244, 180, 120, 0.1), transparent 62%), var(--bg);
 }
 :root[data-theme='dark'] .entrycard--butter .entrycard__cta {
   color: #ffb08c;

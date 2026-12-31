@@ -45,8 +45,7 @@ const activeQuiz = computed(() => {
   if (!checkpoints.value.length) return null
   return (
     checkpoints.value.find(
-      (cp) =>
-        cp.at === idx.value && !resolvedQuizzes.value.has(cp.id) && !dismissedQuizzes.value.has(cp.id),
+      (cp) => cp.at === idx.value && !resolvedQuizzes.value.has(cp.id) && !dismissedQuizzes.value.has(cp.id),
     ) ?? null
   )
 })
@@ -392,14 +391,10 @@ const rowCellClass = (c, r, k) => [ROW_KIND[c?.k] ?? '', isChanged(`${r}:${k}`) 
       </div>
       <div v-if="quizSolved" class="guess__ok" role="status">
         <span>✅ {{ quizSuccess }}</span>
-        <button class="btn2 guess__next" type="button" @click="continueQuiz(activeQuiz)">
-          继续 →
-        </button>
+        <button class="btn2 guess__next" type="button" @click="continueQuiz(activeQuiz)">继续 →</button>
       </div>
       <div class="guess__foot">
-        <button class="guess__skip" type="button" @click="skipQuiz(activeQuiz)">
-          跳过，直接看下一步
-        </button>
+        <button class="guess__skip" type="button" @click="skipQuiz(activeQuiz)">跳过，直接看下一步</button>
       </div>
     </div>
 
@@ -718,7 +713,9 @@ const rowCellClass = (c, r, k) => [ROW_KIND[c?.k] ?? '', isChanged(`${r}:${k}`) 
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 .guess__opt:hover:not(:disabled) {
   border-color: var(--accent);

@@ -209,7 +209,11 @@ const BLOCK_STYLES = {
   logic_blocks: { colourPrimary: '#E6D8F8', colourSecondary: '#D3BFEF', colourTertiary: '#B198D8' },
   math_blocks: { colourPrimary: '#FDEBC3', colourSecondary: '#F9DD9E', colourTertiary: '#DFBB74' },
   variable_blocks: { colourPrimary: '#FBD5DE', colourSecondary: '#F6BDCC', colourTertiary: '#E19AAD' },
-  variable_dynamic_blocks: { colourPrimary: '#FBD5DE', colourSecondary: '#F6BDCC', colourTertiary: '#E19AAD' },
+  variable_dynamic_blocks: {
+    colourPrimary: '#FBD5DE',
+    colourSecondary: '#F6BDCC',
+    colourTertiary: '#E19AAD',
+  },
   list_blocks: { colourPrimary: '#D2E8FB', colourSecondary: '#B9D9F3', colourTertiary: '#8FBDE0' },
   text_blocks: { colourPrimary: '#FFDFC6', colourSecondary: '#FCC7A7', colourTertiary: '#E5A07B' },
   procedure_blocks: { colourPrimary: '#E9E2DA', colourSecondary: '#D6CCC1', colourTertiary: '#BBAEA0' },
@@ -442,7 +446,12 @@ export const EXAMPLES = [
 
       const setTarget = setVarBlk(ws, 'c2', V['目标'], num(ws, 'c2n', 7))
       const setLow = setVarBlk(ws, 'c3', V['low'], num(ws, 'c3n', 0))
-      const setHigh = setVarBlk(ws, 'c4', V['high'], mathOp(ws, 'c4a', 'MINUS', arrLen(ws, 'c4l'), num(ws, 'c4b', 1)))
+      const setHigh = setVarBlk(
+        ws,
+        'c4',
+        V['high'],
+        mathOp(ws, 'c4a', 'MINUS', arrLen(ws, 'c4l'), num(ws, 'c4b', 1)),
+      )
       const setPos = setVarBlk(ws, 'c5', V['位置'], num(ws, 'c5n', -1))
 
       // while (low <= high 且 位置 == -1)
@@ -506,12 +515,16 @@ export const EXAMPLES = [
                           id: 'c8am',
                           fields: { OP: 'ADD' },
                           inputs: {
-                            A: { block: { type: 'variables_get', id: 'c8ai', fields: { VAR: { id: V['mid'] } } } },
+                            A: {
+                              block: { type: 'variables_get', id: 'c8ai', fields: { VAR: { id: V['mid'] } } },
+                            },
                             B: { block: { type: 'math_number', id: 'c8an', fields: { NUM: 1 } } },
                           },
                         },
                       },
-                      VALUE: { block: { type: 'variables_get', id: 'c8al', fields: { VAR: { id: V['数组'] } } } },
+                      VALUE: {
+                        block: { type: 'variables_get', id: 'c8al', fields: { VAR: { id: V['数组'] } } },
+                      },
                     },
                   },
                 },
@@ -524,7 +537,9 @@ export const EXAMPLES = [
               type: 'variables_set',
               id: 'c8d',
               fields: { VAR: { id: V['位置'] } },
-              inputs: { VALUE: { block: { type: 'variables_get', id: 'c8e', fields: { VAR: { id: V['mid'] } } } } },
+              inputs: {
+                VALUE: { block: { type: 'variables_get', id: 'c8e', fields: { VAR: { id: V['mid'] } } } },
+              },
             },
           },
           ELSE: {
@@ -551,12 +566,24 @@ export const EXAMPLES = [
                                 id: 'c9am',
                                 fields: { OP: 'ADD' },
                                 inputs: {
-                                  A: { block: { type: 'variables_get', id: 'c9ai', fields: { VAR: { id: V['mid'] } } } },
+                                  A: {
+                                    block: {
+                                      type: 'variables_get',
+                                      id: 'c9ai',
+                                      fields: { VAR: { id: V['mid'] } },
+                                    },
+                                  },
                                   B: { block: { type: 'math_number', id: 'c9an', fields: { NUM: 1 } } },
                                 },
                               },
                             },
-                            VALUE: { block: { type: 'variables_get', id: 'c9al', fields: { VAR: { id: V['数组'] } } } },
+                            VALUE: {
+                              block: {
+                                type: 'variables_get',
+                                id: 'c9al',
+                                fields: { VAR: { id: V['数组'] } },
+                              },
+                            },
                           },
                         },
                       },
@@ -576,7 +603,9 @@ export const EXAMPLES = [
                           id: 'c9e',
                           fields: { OP: 'ADD' },
                           inputs: {
-                            A: { block: { type: 'variables_get', id: 'c9ea', fields: { VAR: { id: V['mid'] } } } },
+                            A: {
+                              block: { type: 'variables_get', id: 'c9ea', fields: { VAR: { id: V['mid'] } } },
+                            },
                             B: { block: { type: 'math_number', id: 'c9eb', fields: { NUM: 1 } } },
                           },
                         },
@@ -596,7 +625,9 @@ export const EXAMPLES = [
                           id: 'c9g',
                           fields: { OP: 'MINUS' },
                           inputs: {
-                            A: { block: { type: 'variables_get', id: 'c9ga', fields: { VAR: { id: V['mid'] } } } },
+                            A: {
+                              block: { type: 'variables_get', id: 'c9ga', fields: { VAR: { id: V['mid'] } } },
+                            },
                             B: { block: { type: 'math_number', id: 'c9gb', fields: { NUM: 1 } } },
                           },
                         },
@@ -611,7 +642,9 @@ export const EXAMPLES = [
       }
       // 循环体：setMid 开头，其后挂 if/else 子树
       stmt(whileBlk, 'DO', setMid)
-      Blockly.serialization.blocks.appendInternal({ ...ifElseJson }, ws, { parentConnection: setMid.nextConnection })
+      Blockly.serialization.blocks.appendInternal({ ...ifElseJson }, ws, {
+        parentConnection: setMid.nextConnection,
+      })
 
       const print = make(ws, 'pb_print', 'c10')
       val(print, 'TEXT', varGet(ws, V['位置'], 'c10l'))

@@ -9,6 +9,7 @@ npm install
 npm run dev       # 开发
 npm test          # 算法示例断言 + 可视化 trace 语义校验
 npm run lint      # ESLint
+npm run format:check  # Prettier 格式检查
 npm run build     # 生产构建
 ```
 
@@ -28,7 +29,7 @@ npm run build     # 生产构建
 ```
 src/
   App.vue                  # 布局 + 顶栏工具（搜索/抽题/复习/主题）+ 路由状态
-  router/index.js          # hash 路由（深链接，仅同步当前算法 id）
+  router/index.js          # hash 路由（入口 / 积木 / 算法深链接）
   data/
     items/<id>.js          # 每个算法一个文件（标题/分类/复杂度/输入/运行函数/五语言代码/别名/限额）
     index.js               # import.meta.glob 自动注册 + 固定排序
@@ -40,16 +41,24 @@ src/
   composables/
     useProgress.js         # 学习进度（收藏/掌握度/随机抽题/今日复习）
     useTheme.js            # 三态主题
+    useEntryChoice.js      # 记住上次选择的入口（复习 / 积木）
   components/
+    EntryChooser.vue       # 双入口引导页（复习面试 / 零基础积木）
     AlgoSidebar.vue        # 侧栏：搜索过滤 + 进度筛选 + 分组列表
     AlgoDetail.vue         # 详情：进度操作区 + 自测模式 + 输入运行 + 演示 + 代码 + 示例
     AlgoVisualizer.vue     # 通用演示播放器（按 trace.view 选择渲染器）
+    predictions.js         # 先猜一猜：冒泡 / 二分 / BFS 的预测点生成
     CodeBlock.vue          # 代码高亮 + 复制
   builder/
     BuilderPage.vue        # 积木编程页（Blockly 画布 + 实时生成代码 + 运行结果）
     blocks.js              # 原子积木定义 / 工具箱 / 主题 / 内置示例
     runner.js              # 生成 JS 的沙箱运行器（循环保险丝 + 打印捕获）
 ```
+
+## 文档
+
+- [全局优化方案](docs/优化方案.md)
+- [拖拽式积木编程页面方案](docs/拖拽编程方案.md)
 
 ## 加一个算法
 

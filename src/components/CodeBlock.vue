@@ -17,7 +17,11 @@ const props = defineProps({
   // 兼容旧格式：string（默认 JS）
   // 新格式：{ js, python, c, cpp, java }
   code: { type: [String, Object], required: true },
+  // 逐行互动模式（积木编程页用）：显示行号，高亮对应行，点击/悬停向父组件抛出事件
+  interactive: { type: Boolean, default: false },
+  highlightLines: { type: Array, default: () => [] },
 })
+const emit = defineEmits(['line-click', 'line-hover'])
 
 const LANGS = [
   { id: 'js', label: 'JS', hl: 'javascript' },
@@ -70,7 +74,21 @@ const highlighted = computed(() => {
   }
 })
 
-// 复制反馈：ok / fail 状态短暂显示在按钮上
+// 互动模式：逐行单独高亮，避免跨行 span 把行结构打散
+const lineHtmls = computed(() => {
+  if (!props.interactive) return []
+  const l = LANGS.find((x) => x.id === lang.value)
+  return currentCode.value.split('\n').map((line) => {
+    if (!line) return ''
+    try {
+      return hljs.highlight(line, { language: l?.hl || 'javascript' }).value
+    } catch {
+      return escapeHtml(line)
+    }
+  })
+})
+const activeLineSet = computed(() => new Set(props.highlightLines || []))
+
 const copyState = ref('')
 let copyTimer = null
 const copy = async () => {
@@ -130,7 +148,20 @@ const copy = async () => {
     <div v-if="!available.length" class="code__empty">
       这条算法目前只收录了 JS 运行版本或暂未补全多语言代码。
     </div>
-    <pre v-else class="code__pre"><code class="hljs" v-html="highlighted"></code></pre>
+    <pre v-else class="code__pre" :class="{ 'code__pre--lines': interactive }"><code
+        v-if="interactive"
+        class="hljs code__code--lines"
+      ><span
+          v-for="(html, i) in lineHtmls"
+          :key="i"
+          class="codeline"
+          :class="{ 'codeline--active': activeLineSet.has(i) }"
+          :data-line="i"
+          @click="emit('line-click', i)"
+          @mouseenter="emit('line-hover', i)"
+          @mouseleave="emit('line-hover', -1)"
+        ><span class="codeline__no" aria-hidden="true">{{ i + 1 }}</span><span class="codeline__text" v-html="html || ' '"></span
+        ></span></code><code v-else class="hljs" v-html="highlighted"></code></pre>
   </div>
 </template>
 
@@ -216,6 +247,46 @@ const copy = async () => {
   white-space: pre-wrap;
   word-break: normal;
   overflow-wrap: anywhere;
+}
+.code__pre--lines {
+  padding: 8px 0;
+}
+.code__code--lines {
+  display: block;
+}
+.codeline {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 1px 12px 1px 6px;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease;
+}
+.codeline:hover {
+  background: color-mix(in srgb, var(--accent-bg) 55%, transparent);
+}
+.codeline--active {
+  background: color-mix(in srgb, var(--accent-bg) 88%, #ffd7a8 12%);
+  border-left-color: var(--accent);
+}
+.codeline__no {
+  flex: 0 0 18px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: 0.75;
+  user-select: none;
+}
+.codeline__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 </style>
 

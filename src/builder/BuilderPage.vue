@@ -13,6 +13,7 @@ import {
   buildToolbox,
   initBlocks,
 } from './blocks'
+import { generateCodeWithMap } from './codeMap'
 import { runGenerated } from './runner'
 import { useTheme } from '../composables/useTheme'
 import CodeBlock from '../components/CodeBlock.vue'
@@ -39,6 +40,17 @@ let regenTimer = null
 let fitTimer = null
 let undoTimer = null
 let mediaQuery = null
+let codeNoticeTimer = null
+
+// 积木 ↔ 代码双向高亮 / 遮挡小测状态
+const blockRanges = ref({}) // blockId -> { start, end }（0 基行号）
+const lineToBlock = ref({}) // 行号 -> blockId
+const selectedBlockId = ref('')
+const hoverBlockId = ref('')
+const hoverLine = ref(-1)
+const hideCode = ref(false)
+const hideBlocks = ref(false)
+const codeNotice = ref('')
 
 // 实时读取当前应使用的主题（'auto' 时每次现查系统设置，系统切换深浅色也能跟上）
 const currentMode = () => {
@@ -91,7 +103,18 @@ const SKILL_RULES = [
 
 const regen = () => {
   if (!ws) return
-  jsCode.value = javascriptGenerator.workspaceToCode(ws).trim()
+  const generated = generateCodeWithMap(javascriptGenerator, ws)
+  jsCode.value = generated.code
+  blockRanges.value = generated.ranges
+  lineToBlock.value = generated.lineToBlock
+  hoverLine.value = -1
+  // 积木被删掉或清空后，清掉指向不存在积木的高亮状态
+  if (selectedBlockId.value && !generated.ranges[selectedBlockId.value]) {
+    selectedBlockId.value = ''
+  }
+  if (hoverBlockId.value && !generated.ranges[hoverBlockId.value]) {
+    hoverBlockId.value = ''
+  }
   const blocks = ws.getAllBlocks(false)
   hasBlocks.value = blocks.length > 0
   const types = new Set(blocks.map((b) => b.type))
@@ -100,6 +123,138 @@ const regen = () => {
         ({ key, emoji, label, tip }) => ({ key, emoji, label, tip }),
       )
     : []
+}
+
+const activeCodeLines = computed(() => {
+  if (hideCode.value) return []
+  if (hoverLine.value >= 0) return [hoverLine.value]
+  const id = hoverBlockId.value || selectedBlockId.value
+  const r = blockRanges.value[id]
+  if (!r) return []
+  const out = []
+  for (let i = r.start; i <= r.end; i++) out.push(i)
+  return out
+})
+
+const highlightedBlockId = computed(() => {
+  if (hideBlocks.value) return ''
+  if (hoverLine.value >= 0) return lineToBlock.value[hoverLine.value] || ''
+  if (hoverBlockId.value && blockRanges.value[hoverBlockId.value]) return hoverBlockId.value
+  if (selectedBlockId.value && blockRanges.value[selectedBlockId.value]) return selectedBlockId.value
+  return ''
+})
+
+watch(highlightedBlockId, (id) => {
+  if (!ws) return
+  try {
+    if (id && ws.getBlockById(id)) ws.highlightBlock(id)
+    else ws.highlightBlock(null)
+  } catch {
+    /* 画布正在销毁或重绘时忽略 */
+  }
+})
+
+const scrollCodeLine = (idx) => {
+  if (typeof idx !== 'number' || idx < 0) return
+  nextTick(() => {
+    const el = document.querySelector(`.codeline[data-line="${idx}"]`)
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  })
+}
+
+const flashCodeNotice = (msg) => {
+  codeNotice.value = msg
+  clearTimeout(codeNoticeTimer)
+  codeNoticeTimer = setTimeout(() => {
+    codeNotice.value = ''
+  }, 2800)
+}
+
+const resetCodeFocus = ({ masks = true } = {}) => {
+  selectedBlockId.value = ''
+  hoverBlockId.value = ''
+  hoverLine.value = -1
+  codeNotice.value = ''
+  clearTimeout(codeNoticeTimer)
+  if (masks) {
+    hideCode.value = false
+    hideBlocks.value = false
+  }
+}
+
+const onCodeHover = (line) => {
+  hoverLine.value = typeof line === 'number' && line >= 0 ? line : -1
+}
+
+const onCodeClick = (line) => {
+  if (typeof line !== 'number' || line < 0 || !hasBlocks.value) return
+  if (!(jsCode.value.split('\n')[line] ?? '').trim()) return
+  const id = lineToBlock.value[line]
+  if (!id) {
+    flashCodeNotice('这一行是自动生成的变量声明（对应左边「📦 变量盒」的积木），没有单独对应的一块积木。')
+    return
+  }
+  if (!ws || !ws.getBlockById(id)) return
+  codeNotice.value = ''
+  selectedBlockId.value = id
+  hoverBlockId.value = ''
+  hoverLine.value = -1
+  try {
+    ws.highlightBlock(id)
+    ws.centerOnBlock(id)
+  } catch {
+    /* 忽略居中失败 */
+  }
+  scrollCodeLine(line)
+}
+
+const blockElOf = (target) => {
+  if (!(target instanceof Element)) return null
+  return target.closest('.blocklyDraggable[data-id]')
+}
+
+const onWsPointerOver = (e) => {
+  if (e.pointerType === 'touch') return
+  const el = blockElOf(e.target)
+  if (!el) return
+  const id = el.getAttribute('data-id')
+  if (!id || !blockRanges.value[id]) return
+  hoverBlockId.value = id
+}
+
+const onWsPointerOut = (e) => {
+  if (e.pointerType === 'touch') return
+  const from = blockElOf(e.target)
+  if (!from) return
+  const to = blockElOf(e.relatedTarget)
+  if (from === to) return
+  hoverBlockId.value = ''
+}
+
+const onWsClick = (e) => {
+  const el = blockElOf(e.target)
+  if (!el) {
+    selectedBlockId.value = ''
+    hoverBlockId.value = ''
+    return
+  }
+  const id = el.getAttribute('data-id')
+  if (!id || !blockRanges.value[id]) return
+  selectedBlockId.value = id
+  const r = blockRanges.value[id]
+  if (r) scrollCodeLine(r.start)
+}
+
+const toggleHideCode = () => {
+  hideCode.value = !hideCode.value
+  if (hideCode.value) hideBlocks.value = false
+}
+
+const toggleHideBlocks = () => {
+  hideBlocks.value = !hideBlocks.value
+  if (hideBlocks.value) hideCode.value = false
 }
 
 const growthMessage = computed(() => {
@@ -272,6 +427,7 @@ const exitTask = () => {
 
 const restartTask = () => {
   if (!ws) return
+  resetCodeFocus()
   ws.clear()
   regen()
   runResult.value = null
@@ -307,6 +463,7 @@ const checkTaskStep = () => {
 const autoTaskStep = () => {
   if (!ws || taskDone.value) return
   try {
+    resetCodeFocus()
     ws.clear()
     buildTaskStep(ws, taskStep.value + 1)
     regen()
@@ -378,6 +535,10 @@ onMounted(() => {
     },
   })
   ws.addChangeListener(onWorkspaceEvent)
+  const el = wsDiv.value
+  el.addEventListener('pointerover', onWsPointerOver, true)
+  el.addEventListener('pointerout', onWsPointerOut, true)
+  el.addEventListener('click', onWsClick, true)
   resizeObserver = new ResizeObserver(() => {
     if (!ws) return
     Blockly.svgResize(ws)
@@ -395,6 +556,11 @@ onBeforeUnmount(() => {
   clearTimeout(regenTimer)
   clearTimeout(fitTimer)
   clearTimeout(undoTimer)
+  clearTimeout(codeNoticeTimer)
+  const el = wsDiv.value
+  el?.removeEventListener('pointerover', onWsPointerOver, true)
+  el?.removeEventListener('pointerout', onWsPointerOut, true)
+  el?.removeEventListener('click', onWsClick, true)
   mediaQuery?.removeEventListener('change', applyTheme)
   resizeObserver?.disconnect()
   ws?.dispose()
@@ -414,6 +580,7 @@ const loadExample = (idx) => {
   if (!ex || !ws) return
   try {
     clearUndo()
+    resetCodeFocus()
     ws.clear()
     ex.build(ws)
     toolboxHint.value = ex.hint || DEFAULT_TOOLBOX_HINT
@@ -444,6 +611,7 @@ const clearCanvas = () => {
     }
   }
   ws.clear()
+  resetCodeFocus()
   toolboxHint.value = DEFAULT_TOOLBOX_HINT
   regen()
   runResult.value = null
@@ -455,6 +623,7 @@ const undoClear = () => {
   if (!ws || !saved) return
   try {
     clearUndo()
+    resetCodeFocus()
     ws.clear()
     Blockly.serialization.workspaces.load(saved.state, ws)
     toolboxHint.value = saved.hint || DEFAULT_TOOLBOX_HINT
@@ -629,6 +798,17 @@ const revealResultOnNarrow = () => {
               <button class="builder__undobtn" type="button" @click="undoClear">↩ 撤销</button>
             </div>
           </transition>
+          <!-- 遮住积木看代码小测：半透明毛玻璃盖住画布，小朋友看右边代码猜积木 -->
+          <div v-if="hideBlocks" class="blockmask">
+            <div class="blockmask__card">
+              <div class="blockmask__emoji" aria-hidden="true">🙈</div>
+              <div class="blockmask__title">积木被遮住啦</div>
+              <div class="blockmask__sub">看着右边代码，猜猜左边用了哪些积木？</div>
+              <button class="taskbtn taskbtn--primary" type="button" @click="hideBlocks = false">
+                👀 揭晓积木
+              </button>
+            </div>
+          </div>
         </div>
         <div class="builder__hint" aria-live="polite">
           <span class="builder__hintIcon">💡</span>
@@ -639,8 +819,50 @@ const revealResultOnNarrow = () => {
 
       <aside class="builder__panel">
         <section class="panelcard panelcard--code">
-          <div class="panelcard__title">📝 生成的 JavaScript</div>
-          <CodeBlock :code="jsCode || '// 从左侧拖积木到这里，代码会实时生成'" />
+          <div class="panelcard__head panelcard__head--code">
+            <div class="panelcard__title">📝 生成的 JavaScript</div>
+            <div class="codetools">
+              <button
+                class="codetool"
+                :class="{ 'is-on': hideCode }"
+                type="button"
+                title="遮住代码，只看左边积木猜代码"
+                @click="toggleHideCode"
+              >
+                {{ hideCode ? '👀 看代码' : '🙈 遮代码' }}
+              </button>
+              <button
+                class="codetool"
+                :class="{ 'is-on': hideBlocks }"
+                type="button"
+                title="遮住积木，只看右边代码猜积木"
+                @click="toggleHideBlocks"
+              >
+                {{ hideBlocks ? '👀 看积木' : '🧱 遮积木' }}
+              </button>
+            </div>
+          </div>
+          <div v-if="codeNotice" class="codehint codehint--warn" role="status">{{ codeNotice }}</div>
+          <div v-else-if="hasBlocks && !hideCode" class="codehint">
+            🔗 点一行代码或一个积木，两边互相对应高亮
+          </div>
+          <div class="codewrap">
+            <CodeBlock
+              :code="jsCode || '// 从左侧拖积木到这里，代码会实时生成'"
+              interactive
+              :highlight-lines="activeCodeLines"
+              @line-click="onCodeClick"
+              @line-hover="onCodeHover"
+            />
+            <div v-if="hideCode" class="codemask">
+              <div class="codemask__emoji" aria-hidden="true">🙈</div>
+              <div class="codemask__title">代码被遮住啦</div>
+              <div class="codemask__sub">看着左边积木，说说这段代码在做什么？</div>
+              <button class="taskbtn taskbtn--primary" type="button" @click="hideCode = false">
+                👀 揭晓代码
+              </button>
+            </div>
+          </div>
         </section>
 
         <section ref="resultCard" class="panelcard panelcard--result">
@@ -669,8 +891,11 @@ const revealResultOnNarrow = () => {
           <p class="growth__say">{{ growthMessage }}</p>
         </section>
 
-        <section class="panelcard panelcard--muted">
-          <div class="panelcard__title">💡 怎么玩</div>
+        <details class="panelcard panelcard--muted panelcard--howto">
+          <summary class="howto__summary">
+            <span>💡 怎么玩</span>
+            <span class="howto__more">点开看小提示</span>
+          </summary>
           <ul class="paneltips">
             <li>
               左边已经按「重复做 / 做选择 / 变量盒 / 数组篮 / 算一算 / 比一比 /
@@ -681,7 +906,7 @@ const revealResultOnNarrow = () => {
             <li>搭完接上「📢 输出」积木，点「▶ 运行」验证你搭的算法对不对</li>
             <li>画布可拖空白处平移、滚轮缩放；积木跑偏了点「✨ 适应画布」拉回来</li>
           </ul>
-        </section>
+        </details>
       </aside>
     </div>
   </div>
@@ -1357,6 +1582,112 @@ const revealResultOnNarrow = () => {
 .panelcard__head .panelcard__title {
   margin-bottom: 0;
 }
+/* 积木 ↔ 代码双向高亮 / 遮挡小测 */
+.codetools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.codetool {
+  border: 1.5px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.codetool:hover {
+  border-color: var(--accent-border);
+}
+.codetool.is-on {
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+  color: var(--text-h);
+}
+.codehint {
+  margin-bottom: 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.codehint--warn {
+  color: var(--text-h);
+  background: var(--accent-bg);
+  border: 1px dashed var(--accent-border);
+  border-radius: 9px;
+  padding: 4px 8px;
+}
+.codewrap {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.codemask,
+.blockmask {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--panel) 66%, transparent);
+  backdrop-filter: blur(8px);
+  text-align: center;
+}
+.codemask {
+  flex-direction: column;
+  gap: 5px;
+}
+.codemask__emoji,
+.blockmask__emoji {
+  font-size: 28px;
+  line-height: 1.1;
+}
+.codemask__title,
+.blockmask__title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-h);
+}
+.codemask__sub,
+.blockmask__sub {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 230px;
+}
+.codemask .taskbtn,
+.blockmask .taskbtn {
+  margin-top: 4px;
+}
+.blockmask {
+  z-index: 9;
+  border-radius: 22px;
+}
+.blockmask__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 18px 22px;
+  border-radius: 18px;
+  border: 1.5px solid var(--accent-border);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  box-shadow: 0 14px 30px -18px rgba(150, 95, 65, 0.5);
+}
 .panelstale {
   font-size: 11px;
   line-height: 1.4;
@@ -1370,6 +1701,44 @@ const revealResultOnNarrow = () => {
 .panelcard--muted {
   background: color-mix(in srgb, var(--panel) 62%, var(--code-bg));
   box-shadow: none;
+}
+.panelcard--howto {
+  padding: 0;
+  flex: 0 0 auto;
+}
+.howto__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--text-h);
+  user-select: none;
+}
+.howto__summary::-webkit-details-marker {
+  display: none;
+}
+.howto__summary::after {
+  content: '▾';
+  color: var(--muted);
+  font-size: 11px;
+  transition: transform 0.15s ease;
+}
+.panelcard--howto[open] .howto__summary::after {
+  transform: rotate(180deg);
+}
+.howto__more {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.panelcard--howto .paneltips {
+  padding: 0 14px 12px;
 }
 .panelcard--growth {
   flex: 0 0 auto;
@@ -1420,7 +1789,7 @@ const revealResultOnNarrow = () => {
   }
   .panelcard--code {
     flex: 1 1 0;
-    min-height: 150px;
+    min-height: 200px;
     display: flex;
     flex-direction: column;
   }
@@ -1452,8 +1821,10 @@ const revealResultOnNarrow = () => {
     overflow-y: auto;
   }
   .panelcard--muted {
-    flex: 0 1 auto;
-    min-height: 0;
+    flex: 0 0 auto;
+  }
+  .panelcard--howto[open] {
+    max-height: 240px;
     overflow-y: auto;
   }
 }

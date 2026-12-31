@@ -19,6 +19,22 @@ const inputText = ref(props.algo.defaultInput ?? '')
 const outputText = ref('')
 const errorText = ref('')
 const revealed = ref(false)
+const codeDetails = ref(null)
+
+const steps = [
+  { key: 'idea', label: '① 一句话懂' },
+  { key: 'viz', label: '② 看演示' },
+  { key: 'try', label: '③ 自己试一试' },
+  { key: 'code', label: '④ 代码实现' },
+]
+
+const goStep = (key) => {
+  if (key === 'code') {
+    if (props.quiz && !revealed.value) onReveal()
+    if (codeDetails.value) codeDetails.value.open = true
+  }
+  document.getElementById(`step-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 watch(
   () => props.algo.id,
@@ -119,39 +135,65 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
       <span v-else>已显示答案</span>
     </div>
 
-    <section class="card" :class="blur(revealed)">
-      <div class="card__title">一句话理解</div>
+    <!-- 四步导航：先懂思路 → 看演示 → 自己试 → 再看代码 -->
+    <nav class="steps" aria-label="学习步骤">
+      <button v-for="s in steps" :key="s.key" class="steps__item" type="button" @click="goStep(s.key)">
+        {{ s.label }}
+      </button>
+    </nav>
+
+    <section id="step-idea" class="card" :class="blur(revealed)">
+      <div class="card__title">① 一句话懂</div>
       <div class="card__content">{{ algo.summary }}</div>
     </section>
 
-    <section class="grid">
-      <div class="card">
-        <div class="card__title">输入</div>
-        <div class="card__hint">{{ algo.inputHint }}</div>
-        <textarea v-model="inputText" class="textarea" rows="6"></textarea>
-        <div class="actions">
-          <button class="btn" type="button" @click="run">运行示例</button>
+    <section id="step-viz" class="card card--viz">
+      <div class="card__title">② 看演示 · 跟着步骤走</div>
+      <div class="card__hint">遇到「先猜一猜」先自己选下一步，选错了有提示，再继续看。</div>
+      <AlgoVisualizer :algo-id="algo.id" :input-text="inputText" />
+    </section>
+
+    <section id="step-try" class="try">
+      <div class="try__head">
+        <div class="card__title">③ 自己试一试 · 输入 / 输出</div>
+        <div class="card__hint">改一改输入数组，运行看看结果；再回演示里观察每一步。</div>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card__title">输入</div>
+          <div class="card__hint">{{ algo.inputHint }}</div>
+          <textarea v-model="inputText" class="textarea" rows="5"></textarea>
+          <div class="actions">
+            <button class="btn" type="button" @click="run">运行示例</button>
+          </div>
         </div>
-      </div>
 
-      <div class="card">
-        <div class="card__title">输出</div>
-        <div v-if="errorText" class="error">{{ errorText }}</div>
-        <pre v-else class="output"><code>{{ outputText || '（点击运行后显示）' }}</code></pre>
-      </div>
-
-      <div class="card card--viz">
-        <div class="card__title">动态演示</div>
-        <AlgoVisualizer :algo-id="algo.id" :input-text="inputText" />
+        <div class="card">
+          <div class="card__title">输出</div>
+          <div v-if="errorText" class="error">{{ errorText }}</div>
+          <pre v-else class="output"><code>{{ outputText || '（点击运行后显示）' }}</code></pre>
+        </div>
       </div>
     </section>
 
-    <div :class="blur(revealed)" @click="quiz && !revealed && onReveal()">
-      <CodeBlock :code="algo.code" />
-    </div>
+    <details
+      id="step-code"
+      ref="codeDetails"
+      class="card advance"
+      :class="blur(revealed)"
+      @click="quiz && !revealed && onReveal()"
+    >
+      <summary class="advance__summary">
+        <span class="advance__title">④ 代码实现 · 5 种语言</span>
+        <span class="advance__hint">想写代码 / 面试时再展开</span>
+      </summary>
+      <div class="advance__body">
+        <CodeBlock :code="algo.code" />
+      </div>
+    </details>
 
     <section v-if="algo.examples?.length" class="card" :class="blur(revealed)">
-      <div class="card__title">更多例子</div>
+      <div class="card__title">📝 更多例子 · 验证自己懂没懂</div>
       <div class="examples">
         <div v-for="(ex, idx) in algo.examples" :key="idx" class="example">
           <div class="example__k">输入</div>
@@ -187,14 +229,59 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
   font-size: 13px;
 }
 
+/* 四步导航：可点击跳到对应区块，窄屏横向滚动 */
+.steps {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 1px 4px;
+  scrollbar-width: thin;
+}
+.steps__item {
+  flex: 0 0 auto;
+  min-height: var(--control-h-sm);
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--panel);
+  color: var(--text-h);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.steps__item:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
 .grid {
   display: grid;
-  /* 输入 | 输出 并排一行，动态演示独占整行（演示是主角，宽了才看得清） */
+  /* 输入 | 输出 并排一行；演示单独占整行 */
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
 .card--viz {
-  grid-column: 1 / -1;
+  scroll-margin-top: 12px;
+}
+#step-idea,
+#step-code,
+#step-try {
+  scroll-margin-top: 12px;
+}
+.try {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.try__head {
+  padding: 2px 1px 0;
+}
+.try__head .card__title {
+  margin-bottom: 2px;
+}
+.try__head .card__hint {
+  margin-bottom: 0;
 }
 /* 两张卡内部做成弹性列：输入框/输出区撑满卡片，消除底部留白 */
 .grid > .card {
@@ -205,7 +292,48 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 .grid > .card .textarea,
 .grid > .card .output {
   flex: 1 1 auto;
-  min-height: 150px;
+  min-height: 120px;
+}
+.advance {
+  padding: 0;
+}
+.advance__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 13px 14px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  border-radius: var(--radius-md);
+}
+.advance__summary::-webkit-details-marker {
+  display: none;
+}
+.advance__summary::before {
+  content: '▸';
+  color: var(--accent);
+  font-weight: 700;
+  margin-right: -4px;
+  transition: transform 0.15s ease;
+}
+.advance[open] .advance__summary::before {
+  transform: rotate(90deg);
+}
+.advance__title {
+  flex: 1 1 auto;
+  font-size: var(--fs-md);
+  font-weight: 650;
+  color: var(--text-h);
+}
+.advance__hint {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.advance__body {
+  padding: 0 12px 12px;
 }
 @media (max-width: 980px) {
   .grid {

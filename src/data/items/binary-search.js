@@ -6,6 +6,21 @@ export default {
   title: '二分查找',
   category: '查找',
   summary: '在有序数组里，每次砍掉一半。',
+  learn: {
+    life: '猜数字 1~100：每次猜中间数，对方说大了还是小了，一次排除一半。',
+    why: '在有序数据里找东西极快，10 亿个数最多约 30 次就能找到。',
+    steps: [
+      '设 left、right 为当前查找区间的两端',
+      '每次取中间 mid，比较 arr[mid] 和 target',
+      '相等就返回；大了让 right = mid - 1，小了让 left = mid + 1',
+    ],
+    pitfalls: [
+      '数组必须先排好序，否则结论不成立',
+      '循环条件写 l <= r（不是 <），否则只剩一个元素时会漏掉',
+      'mid 写成 l + (r - l) // 2，比 (l+r)//2 更不容易溢出',
+    ],
+    memory: '有序才二分，中点比大小；一半一半砍，边界别写错。',
+  },
   complexity: { time: 'O(log n)', space: 'O(1)' },
   inputHint: 'JSON 对象：{ "arr":[...], "target": 7 }',
   defaultInput: '{"arr":[1,3,4,6,7,9,11], "target": 7}',

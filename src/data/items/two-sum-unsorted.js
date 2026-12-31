@@ -6,6 +6,21 @@ export default {
   title: '两数之和（无序数组·哈希）',
   category: '哈希表',
   summary: '边扫边记“我需要的另一个数”，用哈希表 O(1) 查。',
+  learn: {
+    life: '逛超市想凑满减：拿起每件商品时，先看“刚才有没有记过还需要的另一件”。',
+    why: '数组无序时最稳的 O(n) 解法，用一点额外空间换时间。',
+    steps: [
+      '准备一个哈希表 seen，记录“数值 → 下标”',
+      '遍历每个数 x，先算需要另一个数 need = target - x',
+      '如果 need 已在 seen 里就返回两个下标；否则把 x 和当前下标存进 seen',
+    ],
+    pitfalls: [
+      '先查 need 再存 x，避免同一个元素用两次（例如 target=6, x=3）',
+      '存的是下标不是布尔值，返回结果才完整',
+      '有重复值时存最早/任意一个下标都行，但别弄混当前下标 i',
+    ],
+    memory: '边扫边问：我要的另一个数，刚才见过吗？',
+  },
   complexity: { time: 'O(n)', space: 'O(n)' },
   inputHint: 'JSON 对象：{ "arr":[...], "target": 9 }',
   defaultInput: '{"arr":[2,7,11,15], "target": 9}',

@@ -142,9 +142,44 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
       </button>
     </nav>
 
-    <section id="step-idea" class="card" :class="blur(revealed)">
+    <section id="step-idea" class="card" :class="blur(revealed)" @click="quiz && !revealed && onReveal()">
       <div class="card__title">① 一句话懂</div>
       <div class="card__content">{{ algo.summary }}</div>
+
+      <div v-if="algo.learn" class="learn">
+        <div class="learn__quick">
+          <div class="learn__item">
+            <span class="learn__k">🏠 生活例子</span>
+            <p class="learn__v">{{ algo.learn.life }}</p>
+          </div>
+          <div class="learn__item">
+            <span class="learn__k">🎯 为什么用</span>
+            <p class="learn__v">{{ algo.learn.why }}</p>
+          </div>
+        </div>
+
+        <details class="learn__more">
+          <summary class="learn__more-summary">🪜 展开：三步思路 · 常见坑 · 记忆口诀</summary>
+          <div class="learn__more-body">
+            <div class="learn__item">
+              <span class="learn__k">🪜 三步思路</span>
+              <ol class="learn__steps">
+                <li v-for="(st, si) in algo.learn.steps" :key="si">{{ st }}</li>
+              </ol>
+            </div>
+            <div class="learn__item">
+              <span class="learn__k">⚠️ 常见坑</span>
+              <ul class="learn__list">
+                <li v-for="(p, pi) in algo.learn.pitfalls" :key="pi">{{ p }}</li>
+              </ul>
+            </div>
+            <div class="learn__memory">
+              <span class="learn__k">🧠 一句话记忆</span>
+              <p class="learn__memory-text">{{ algo.learn.memory }}</p>
+            </div>
+          </div>
+        </details>
+      </div>
     </section>
 
     <section id="step-viz" class="card card--viz">
@@ -355,6 +390,96 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 }
 .card__content {
   color: var(--text-h);
+}
+.learn {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.learn__quick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.learn__item {
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--panel) 72%, var(--code-bg));
+}
+.learn__k {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  color: var(--muted);
+}
+.learn__v {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--text);
+}
+.learn__more {
+  border: 1px dashed var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-bg) 35%, var(--panel));
+}
+.learn__more-summary {
+  padding: 9px 11px;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text-h);
+  list-style: none;
+  user-select: none;
+}
+.learn__more-summary::-webkit-details-marker {
+  display: none;
+}
+.learn__more-summary::before {
+  content: '▸ ';
+  color: var(--accent);
+  font-weight: 700;
+}
+.learn__more[open] .learn__more-summary::before {
+  content: '▾ ';
+}
+.learn__more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+.learn__steps,
+.learn__list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--text);
+}
+.learn__memory {
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent-bg) 70%, var(--panel));
+}
+.learn__memory-text {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  font-weight: 600;
+  color: var(--text-h);
+}
+@media (max-width: 640px) {
+  .learn__quick {
+    grid-template-columns: 1fr;
+  }
 }
 .card__hint {
   color: var(--muted);

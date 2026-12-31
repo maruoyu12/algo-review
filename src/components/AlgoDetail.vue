@@ -7,6 +7,7 @@ import { checkInputLimits, friendlyJsonError } from '../logic/input-guard'
 import { ALGORITHMS } from '../data'
 import { buildQuizQuestions } from './quizQuestions'
 import { buildAiCheckQuestions } from './aiCheckQuestions'
+import { buildSocraticHints, SOCRATIC_MAX } from './socratic'
 import { useProgress, MASTERY_LEVELS } from '../composables/useProgress'
 import { useQuizBook } from '../composables/useQuizBook'
 
@@ -33,6 +34,7 @@ const qPicks = ref({})
 const qDone = ref({})
 const qWrong = ref({})
 const qExplain = ref({})
+const qOwl = ref({})
 
 const questions = computed(() => buildQuizQuestions(props.algo, ALGORITHMS))
 const solvedCount = computed(() => questions.value.filter((q) => qDone.value[q.id]).length)
@@ -44,12 +46,33 @@ const aiPicks = ref({})
 const aiDone = ref({})
 const aiWrong = ref({})
 const aiExplain = ref({})
+const aiOwl = ref({})
 
 const resetAiWork = () => {
   aiPicks.value = {}
   aiDone.value = {}
   aiWrong.value = {}
   aiExplain.value = {}
+  aiOwl.value = {}
+}
+
+// 规则式苏格拉底提示：一次只多给一条反问 / 线索，不直接说答案
+const owlCount = (q, isAi = false) => (isAi ? aiOwl.value : qOwl.value)[q.id] ?? 0
+const owlHints = (q, isAi = false) => {
+  const cur = owlCount(q, isAi)
+  return cur ? buildSocraticHints(q, props.algo).slice(0, cur) : []
+}
+const owlLabel = (q, isAi = false) => {
+  const cur = owlCount(q, isAi)
+  if (cur === 0) return '🦉 提示一下（不直接说答案）'
+  if (cur < SOCRATIC_MAX) return `🦉 再提示一点（${cur}/${SOCRATIC_MAX}）`
+  return '🦉 提示用完啦，自己想想'
+}
+const showOwl = (q, isAi = false) => {
+  const target = isAi ? aiOwl : qOwl
+  const cur = target.value[q.id] ?? 0
+  if (cur >= SOCRATIC_MAX) return
+  target.value = { ...target.value, [q.id]: cur + 1 }
 }
 
 const answerAi = (q, oi) => {
@@ -83,6 +106,7 @@ const resetQuizWork = () => {
   qDone.value = {}
   qWrong.value = {}
   qExplain.value = {}
+  qOwl.value = {}
 }
 
 const answerQuestion = (q, oi) => {
@@ -276,10 +300,24 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
             <span v-if="(qWrong[q.id] || []).length" class="qz__retry">（现在再选一次试试）</span>
           </div>
           <div v-else-if="(qWrong[q.id] || []).length" class="qz__wrong" role="status">
-            ❌ 不太对，再想一想；也可以点「不会，看解析」。
+            ❌ 不太对，再想一想；也可以点「🦉 提示一下」或「不会，看解析」。
           </div>
           <div v-if="!qDone[q.id] && !qExplain[q.id]" class="qz__foot">
+            <button
+              class="qz__owlbtn"
+              type="button"
+              :disabled="(qOwl[q.id] || 0) >= SOCRATIC_MAX"
+              @click="showOwl(q)"
+            >
+              {{ owlLabel(q) }}
+            </button>
             <button class="qz__link" type="button" @click="revealExplain(q)">不会，看解析</button>
+          </div>
+          <div v-if="!qDone[q.id] && !qExplain[q.id] && (qOwl[q.id] || 0) > 0" class="owl" role="status">
+            <div v-for="(h, hi) in owlHints(q)" :key="hi" class="owl__line">
+              <span class="owl__icon" aria-hidden="true">🦉</span>
+              <span>{{ h }}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -480,10 +518,24 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
             <span v-if="(aiWrong[q.id] || []).length" class="qz__retry">（现在再选一次试试）</span>
           </div>
           <div v-else-if="(aiWrong[q.id] || []).length" class="qz__wrong" role="status">
-            ❌ 再检查一下 AI 的写法，也可以点「不会，看解析」。
+            ❌ 再检查一下 AI 的写法，也可以点「🦉 提示一下」或「不会，看解析」。
           </div>
           <div v-if="!aiDone[q.id] && !aiExplain[q.id]" class="qz__foot">
+            <button
+              class="qz__owlbtn"
+              type="button"
+              :disabled="(aiOwl[q.id] || 0) >= SOCRATIC_MAX"
+              @click="showOwl(q, true)"
+            >
+              {{ owlLabel(q, true) }}
+            </button>
             <button class="qz__link" type="button" @click="revealAi(q)">不会，看解析</button>
+          </div>
+          <div v-if="!aiDone[q.id] && !aiExplain[q.id] && (aiOwl[q.id] || 0) > 0" class="owl" role="status">
+            <div v-for="(h, hi) in owlHints(q, true)" :key="hi" class="owl__line">
+              <span class="owl__icon" aria-hidden="true">🦉</span>
+              <span>{{ h }}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -825,7 +877,56 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 }
 .qz__foot {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.qz__owlbtn {
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px dashed var(--accent-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, #f59e0b 8%, var(--panel));
+  color: var(--text-h);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.qz__owlbtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+.qz__owlbtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.owl {
+  margin-top: 7px;
+  padding: 8px 10px;
+  border: 1px dashed var(--accent-border);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, #f59e0b 7%, var(--panel));
+  color: var(--text-h);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.owl__line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.owl__icon {
+  flex: 0 0 auto;
+  line-height: 1.55;
 }
 .qz__link {
   border: none;

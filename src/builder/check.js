@@ -116,9 +116,10 @@ export function inspectWorkspace(ws) {
     }
   }
 
-  // 5) 明显死循环：条件写死为「真」
+  // 5) 明显死循环：仅「当条件成立时循环」且条件写死为「真」；「直到条件成立」遇到真会直接跳过，不是死循环
   for (const block of blocks) {
     if (block.type !== 'controls_whileUntil') continue
+    if ((block.getFieldValue?.('MODE') || 'WHILE') !== 'WHILE') continue
     const cond = block.getInputTargetBlock?.('BOOL')
     if (cond?.type === 'logic_boolean' && cond.getFieldValue('BOOL') === 'TRUE') {
       add(block, '「当条件成立时循环」的条件永远是「真」：循环无法自己停下来，请改成会变化的比较条件。')

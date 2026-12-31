@@ -452,7 +452,22 @@ const runInspect = () => {
   const items = ws ? inspectWorkspace(ws) : []
   inspectItems.value = items
   inspectStatus.value = items.length ? 'issues' : 'ok'
-  if (items.length) locateBlockById(items[0].blockId)
+  if (items.length) {
+    locateBlockById(items[0].blockId)
+    if (runResult.value?.inspectBlocked) {
+      runResult.value = {
+        ...runResult.value,
+        error: `运行前检查发现 ${items.length} 个问题：已定位到第 1 个，请先修复右侧列表中的问题再运行。`,
+        errorBlockId: items[0].blockId || '',
+      }
+    }
+  } else {
+    if (runResult.value?.inspectBlocked) {
+      runResult.value = null
+      resultStale.value = false
+    }
+    markErrorBlock('')
+  }
   return items
 }
 
@@ -1377,6 +1392,13 @@ onMounted(() => {
             ? saved.activeExampleIdx
             : -1
         exampleModified.value = Boolean(saved.exampleModified)
+        if (taskActive.value && taskDone.value && !ws.getAllBlocks(false).length) {
+          // 兼容旧存档：已完成但画布被清空的练习不应再显示完成页
+          taskDone.value = false
+          taskStep.value = 0
+          taskMsg.value = activeTask.value.startHint
+          taskMsgKind.value = 'info'
+        }
       }
     }
   } catch {
@@ -1495,6 +1517,16 @@ const clearCanvas = () => {
   predict.value = null
   taskDemoOpen.value = false
   toolboxHint.value = DEFAULT_TOOLBOX_HINT
+  if (taskActive.value) {
+    // 分步练习里清空画布后，之前完成的步骤已不存在，回到第 1 步重新开始
+    taskStep.value = 0
+    taskDone.value = false
+    taskCopied.value = false
+    taskMsg.value = '画布已清空：请从第 1 步重新开始练习。'
+    taskMsgKind.value = 'info'
+    toolboxHint.value = taskSteps.value[0]?.tip || activeTask.value.goalHint
+    nextTick(() => setTimeout(syncTaskFocus, 60))
+  }
   regen()
   runResult.value = null
   resultStale.value = false
@@ -1509,6 +1541,10 @@ const undoClear = () => {
     ws.clear()
     Blockly.serialization.workspaces.load(saved.state, ws)
     toolboxHint.value = saved.hint || DEFAULT_TOOLBOX_HINT
+    if (taskActive.value && hasBlocks.value) {
+      taskMsg.value = '已撤销清空，积木已恢复。'
+      taskMsgKind.value = 'info'
+    }
     regen()
     runResult.value = null
     resultStale.value = false

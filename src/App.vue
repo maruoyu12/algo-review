@@ -3,9 +3,11 @@ import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AlgoSidebar from './components/AlgoSidebar.vue'
 import AlgoDetail from './components/AlgoDetail.vue'
+import EntryChooser from './components/EntryChooser.vue'
 import { ALGORITHMS } from './data'
 import { useTheme } from './composables/useTheme'
 import { useProgress } from './composables/useProgress'
+import { useEntryChoice } from './composables/useEntryChoice'
 
 // 积木编程页独立布局（含 Blockly），懒加载成独立 chunk，不影响复习页首包
 const BuilderPage = defineAsyncComponent(() => import('./builder/BuilderPage.vue'))
@@ -14,8 +16,44 @@ const route = useRoute()
 const router = useRouter()
 const { label: themeLabel, title: themeTitle, cycle: cycleTheme } = useTheme()
 const { pickRandom, pickToday } = useProgress()
+const { choice: entryChoice, setChoice: setEntryChoice } = useEntryChoice()
 
 const isBuilder = computed(() => route.name === 'builder')
+const isRootAlgo = computed(() => route.name === 'algo' && !route.params.id)
+// 首次访问根路径显示入口选择；已经记住选择时直接进入对应模式
+const isWelcome = computed(
+  () => route.name === 'welcome' || (isRootAlgo.value && entryChoice.value !== 'review'),
+)
+
+const goWelcome = () => router.push('/welcome')
+const goBuilder = () => {
+  setEntryChoice('builder')
+  router.push('/builder')
+}
+const onPickEntry = (key) => {
+  setEntryChoice(key)
+  if (key === 'builder') router.push('/builder')
+  else if (route.name === 'welcome') router.push('/')
+}
+
+// 深链接 / 直接进入某个页面时同步记住入口选择
+watch(
+  [() => route.name, () => route.params.id, entryChoice],
+  ([name, id, ch]) => {
+    if (name === 'builder') {
+      if (ch !== 'builder') setEntryChoice('builder')
+      return
+    }
+    if (name === 'algo') {
+      if (typeof id === 'string' && id) {
+        if (ch !== 'review') setEntryChoice('review')
+      } else if (ch === 'builder') {
+        router.replace('/builder')
+      }
+    }
+  },
+  { immediate: true },
+)
 
 const query = ref('')
 // 移动端单栏时靠它切换“列表/详情”；深链接带算法 id 时直接进详情。
@@ -48,6 +86,7 @@ const activeId = computed(() => {
 const activeAlgo = computed(() => byId.get(activeId.value) ?? null)
 
 const selectAlgo = (id) => {
+  setEntryChoice('review')
   router.push(`/${id}`)
   showList.value = false
 }
@@ -76,16 +115,19 @@ const onToday = () => {
   <!-- 积木编程页：独立布局（含 Blockly），不套复习页的侧栏壳 -->
   <BuilderPage v-if="isBuilder" />
 
+  <!-- 入口选择：第一次来 / 主动切换入口 -->
+  <EntryChooser v-else-if="isWelcome" @pick="onPickEntry" />
+
   <div v-else class="app-shell">
     <header class="topbar">
       <div class="topbar__left">
         <button class="iconbtn iconbtn--back" type="button" aria-label="返回列表" @click="showList = true">
           ←
         </button>
-        <div class="brand">
+        <button class="brand brand--btn" type="button" title="返回入口，切换复习 / 积木" @click="goWelcome">
           <span class="brand__title">算法复习</span>
           <span class="brand__sub">离线 · Vue</span>
-        </div>
+        </button>
       </div>
       <div class="topbar__tools">
         <input
@@ -99,7 +141,7 @@ const onToday = () => {
           class="iconbtn iconbtn--tool"
           type="button"
           title="积木编程：用基础积木自己搭算法，实时生成代码并运行"
-          @click="router.push('/builder')"
+          @click="goBuilder"
         >
           🧩
         </button>
@@ -154,6 +196,18 @@ const onToday = () => {
 </template>
 
 <style scoped>
+.brand--btn {
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+.brand--btn:hover .brand__title {
+  color: var(--accent);
+}
 .toast {
   position: fixed;
   left: 50%;

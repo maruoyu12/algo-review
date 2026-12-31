@@ -230,7 +230,7 @@ const revealResultOnNarrow = () => {
 <template>
   <div class="builder">
     <header class="builder__bar">
-      <button class="builder__back" type="button" aria-label="返回复习" title="返回复习" @click="router.push('/')">
+      <button class="builder__back" type="button" aria-label="返回入口" title="返回入口，切换复习 / 积木" @click="router.push('/welcome')">
         ←
       </button>
       <div class="builder__brand">

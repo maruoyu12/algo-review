@@ -216,7 +216,7 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 .card {
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 11px;
 }
 .card__title {
@@ -237,7 +237,7 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
 .textarea {
   width: 100%;
   box-sizing: border-box;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--code-bg);
   color: var(--text-h);
@@ -254,13 +254,14 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
   justify-content: flex-end;
 }
 .btn {
-  border-radius: 12px;
+  min-height: var(--control-h-sm);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--accent-border);
   background: var(--accent-bg);
   color: var(--text-h);
-  padding: 9px 12px;
+  padding: 8px 12px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .btn:hover {
   border-color: var(--accent);

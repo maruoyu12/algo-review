@@ -119,7 +119,7 @@ const masteryDot = (id) => {
   text-align: left;
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   padding: 9px 10px;
   cursor: pointer;
   transition:

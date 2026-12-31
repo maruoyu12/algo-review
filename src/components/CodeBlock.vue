@@ -137,7 +137,7 @@ const copy = async () => {
 <style scoped>
 .code {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--code-bg);
 }

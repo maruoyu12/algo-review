@@ -496,13 +496,17 @@ const revealResultOnNarrow = () => {
   box-shadow: none;
 }
 .btn2 {
-  border-radius: 999px;
+  min-height: var(--control-h-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
   border: 1.5px solid var(--border);
   background: var(--panel);
   color: var(--text-h);
-  padding: 7px 14px;
+  padding: 6px 14px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   font-family: inherit;
   white-space: nowrap;
@@ -524,11 +528,15 @@ const revealResultOnNarrow = () => {
   box-shadow: none;
 }
 .builder__run {
+  min-height: var(--control-h);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 8px 20px;
   cursor: pointer;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   font-weight: 800;
   font-family: inherit;
   letter-spacing: 0.3px;
@@ -652,8 +660,8 @@ const revealResultOnNarrow = () => {
   backdrop-filter: blur(8px);
 }
 .zoombtn {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -744,7 +752,7 @@ const revealResultOnNarrow = () => {
 .panelcard {
   border: 1.5px solid var(--border);
   background: var(--panel);
-  border-radius: 20px;
+  border-radius: var(--radius-lg);
   padding: 13px 14px;
   box-shadow: var(--shadow);
 }
@@ -1091,8 +1099,8 @@ const revealResultOnNarrow = () => {
     gap: 2px;
   }
   .zoombtn {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     font-size: 16px;
   }
   .builder__undo {

@@ -6,6 +6,7 @@ import { checkInputLimits, friendlyJsonError } from '../logic/input-guard'
 import { ALGORITHMS } from '../data'
 import { buildQuizQuestions } from './quizQuestions'
 import { useProgress, MASTERY_LEVELS } from '../composables/useProgress'
+import { useQuizBook } from '../composables/useQuizBook'
 
 const props = defineProps({
   algo: { type: Object, required: true },
@@ -16,6 +17,7 @@ const props = defineProps({
 const emit = defineEmits(['toggle-quiz'])
 
 const { toggleStar, mastery, setMastery, starred, markReviewed } = useProgress()
+const { recordAttempt, recordReveal } = useQuizBook()
 
 const inputText = ref(props.algo.defaultInput ?? '')
 const outputText = ref('')
@@ -53,14 +55,17 @@ const answerQuestion = (q, oi) => {
   qPicks.value = { ...qPicks.value, [q.id]: oi }
   if (oi === q.answer) {
     qDone.value = { ...qDone.value, [q.id]: true }
+    recordAttempt({ algoId: props.algo.id, questionId: q.id, correct: true })
   } else {
     const cur = qWrong.value[q.id] ?? []
     if (!cur.includes(oi)) qWrong.value = { ...qWrong.value, [q.id]: [...cur, oi] }
+    recordAttempt({ algoId: props.algo.id, questionId: q.id, correct: false })
   }
 }
 
 const revealExplain = (q) => {
   qExplain.value = { ...qExplain.value, [q.id]: true }
+  recordReveal({ algoId: props.algo.id, questionId: q.id })
 }
 
 const showHint = (level) => {

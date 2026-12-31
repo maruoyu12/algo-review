@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useProgress, FILTER_MODES } from '../composables/useProgress'
+import { useQuizBook } from '../composables/useQuizBook'
 
 const props = defineProps({
   algorithms: { type: Array, required: true },
@@ -9,9 +10,10 @@ const props = defineProps({
   filterMode: { type: String, default: 'all' },
 })
 
-const emit = defineEmits(['select', 'update:filterMode'])
+const emit = defineEmits(['select', 'update:filterMode', 'open-daily', 'open-book'])
 
 const { starred, mastery, stats, matchFilter } = useProgress()
+const { stats: quizStats } = useQuizBook()
 
 const normalized = computed(() => props.query.trim().toLowerCase())
 
@@ -57,6 +59,20 @@ const masteryDot = (id) => {
 
 <template>
   <nav class="nav">
+    <div class="daily">
+      <button class="daily__btn daily__btn--today" type="button" @click="emit('open-daily')">
+        <span class="daily__title">📅 今日 5 题</span>
+        <span class="daily__sub">错题 + 没掌握 + 最久没看</span>
+      </button>
+      <button class="daily__btn daily__btn--book" type="button" @click="emit('open-book')">
+        <span class="daily__title">
+          📕 错题本
+          <span v-if="quizStats.wrongTotal" class="daily__badge">{{ quizStats.wrongTotal }}</span>
+        </span>
+        <span class="daily__sub">{{ quizStats.wrongTotal ? '点开复习错题' : '暂无错题' }}</span>
+      </button>
+    </div>
+
     <div class="progress" role="group" aria-label="按掌握程度筛选">
       <button
         v-for="f in FILTER_MODES"
@@ -100,6 +116,67 @@ const masteryDot = (id) => {
   flex-direction: column;
   gap: 14px;
   padding: 12px;
+}
+.daily {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.daily__btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: var(--panel);
+  color: var(--text-h);
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.daily__btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-border);
+}
+.daily__btn--today {
+  border-color: var(--accent-border);
+  background:
+    radial-gradient(
+      90px 60px at 100% 0%,
+      color-mix(in srgb, var(--accent) 16%, transparent),
+      transparent 70%
+    ),
+    var(--accent-bg);
+}
+.daily__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 750;
+  line-height: 1.3;
+}
+.daily__sub {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.daily__badge {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
 }
 .nav__empty {
   padding: 10px 12px;

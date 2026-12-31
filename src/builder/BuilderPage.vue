@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as Blockly from 'blockly/core'
 import { javascriptGenerator } from 'blockly/javascript'
@@ -16,14 +16,19 @@ const router = useRouter()
 const { theme } = useTheme()
 
 const wsDiv = ref(null)
+const resultCard = ref(null)
 const jsCode = ref('')
 const runResult = ref(null) // { ok, logs, error }
+const resultStale = ref(false) // 运行后画布又被改过，提醒重新运行
 const hasBlocks = ref(false)
 const toolboxHint = ref(DEFAULT_TOOLBOX_HINT)
+const undoTip = ref(false)
+const undoState = ref(null)
 let ws = null
 let resizeObserver = null
 let regenTimer = null
 let fitTimer = null
+let undoTimer = null
 let mediaQuery = null
 
 // 实时读取当前应使用的主题（'auto' 时每次现查系统设置，系统切换深浅色也能跟上）
@@ -49,7 +54,11 @@ const onRegenSoon = () => {
 const onWorkspaceEvent = (e) => {
   if (e.type === Blockly.Events.TOOLBOX_ITEM_SELECT) {
     toolboxHint.value = TOOLBOX_HINTS[e.newItem] || DEFAULT_TOOLBOX_HINT
+    return
   }
+  // 移动画布、缩放、点选这些界面事件不改变积木代码，没必要反复重新生成
+  if (e.isUiEvent) return
+  if (runResult.value) resultStale.value = true
   onRegenSoon()
 }
 
@@ -109,6 +118,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearTimeout(regenTimer)
   clearTimeout(fitTimer)
+  clearTimeout(undoTimer)
   mediaQuery?.removeEventListener('change', applyTheme)
   resizeObserver?.disconnect()
   ws?.dispose()
@@ -117,14 +127,23 @@ onBeforeUnmount(() => {
 
 watch(theme, applyTheme)
 
+const clearUndo = () => {
+  clearTimeout(undoTimer)
+  undoState.value = null
+  undoTip.value = false
+}
+
 const loadExample = (idx) => {
   const ex = EXAMPLES[idx]
   if (!ex || !ws) return
   try {
+    clearUndo()
     ws.clear()
     ex.build(ws)
+    toolboxHint.value = ex.hint || DEFAULT_TOOLBOX_HINT
     regen()
     runResult.value = null
+    resultStale.value = false
     scheduleFit()
   } catch (e) {
     runResult.value = { ok: false, logs: [], error: `示例加载失败：${e?.message ?? e}` }
@@ -132,9 +151,44 @@ const loadExample = (idx) => {
 }
 
 const clearCanvas = () => {
-  ws?.clear()
+  if (!ws) return
+  const hadBlocks = ws.getAllBlocks(false).length > 0
+  if (hadBlocks) {
+    // 先记住清空前的积木，孩子手滑点「清空」还能一键撤销
+    try {
+      undoState.value = { state: Blockly.serialization.workspaces.save(ws), hint: toolboxHint.value }
+      undoTip.value = true
+      clearTimeout(undoTimer)
+      undoTimer = setTimeout(() => {
+        undoTip.value = false
+        undoState.value = null
+      }, 8000)
+    } catch {
+      undoState.value = null
+    }
+  }
+  ws.clear()
+  toolboxHint.value = DEFAULT_TOOLBOX_HINT
   regen()
   runResult.value = null
+  resultStale.value = false
+}
+
+const undoClear = () => {
+  const saved = undoState.value
+  if (!ws || !saved) return
+  try {
+    clearUndo()
+    ws.clear()
+    Blockly.serialization.workspaces.load(saved.state, ws)
+    toolboxHint.value = saved.hint || DEFAULT_TOOLBOX_HINT
+    regen()
+    runResult.value = null
+    resultStale.value = false
+    scheduleFit()
+  } catch {
+    clearUndo()
+  }
 }
 
 // 画布右下角自带的缩放小按钮：dir=1 放大，dir=-1 缩小
@@ -150,9 +204,26 @@ const zoomCanvas = (dir) => {
 const run = () => {
   if (!jsCode.value) {
     runResult.value = { ok: false, logs: [], error: '画布是空的：从左侧积木盒拖几块积木，或先加载一个示例。' }
+    resultStale.value = false
+    revealResultOnNarrow()
     return
   }
   runResult.value = runGenerated(jsCode.value)
+  resultStale.value = false
+  revealResultOnNarrow()
+}
+
+// 窄屏单栏时结果在画布和代码下面，运行后自动滚过去让孩子看到结果
+const revealResultOnNarrow = () => {
+  if (window.innerWidth > 980) return
+  nextTick(() => {
+    const el = resultCard.value
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    if (r.top < 0 || r.bottom > window.innerHeight) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  })
 }
 </script>
 
@@ -203,6 +274,12 @@ const run = () => {
               🎯
             </button>
           </div>
+          <transition name="undo">
+            <div v-if="undoTip" class="builder__undo" role="status">
+              <span>🧹 画布已清空</span>
+              <button class="builder__undobtn" type="button" @click="undoClear">↩ 撤销</button>
+            </div>
+          </transition>
         </div>
         <div class="builder__hint" aria-live="polite">
           <span class="builder__hintIcon">💡</span>
@@ -211,13 +288,16 @@ const run = () => {
       </div>
 
       <aside class="builder__panel">
-        <section class="panelcard">
+        <section class="panelcard panelcard--code">
           <div class="panelcard__title">📝 生成的 JavaScript</div>
           <CodeBlock :code="jsCode || '// 从左侧拖积木到这里，代码会实时生成'" />
         </section>
 
-        <section class="panelcard">
-          <div class="panelcard__title">🍭 运行结果</div>
+        <section ref="resultCard" class="panelcard panelcard--result">
+          <div class="panelcard__head">
+            <div class="panelcard__title">🍭 运行结果</div>
+            <span v-if="runResult && resultStale" class="panelstale">🔄 积木改过啦，再点运行刷新</span>
+          </div>
           <div v-if="!runResult" class="panelhint">🌱 还没运行哦～点右上角「▶ 运行」看看结果吧</div>
           <div v-else-if="runResult.error" class="panelerror">{{ runResult.error }}</div>
           <pre
@@ -522,7 +602,8 @@ const run = () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 18px;
+  /* 左边让出工具箱宽度，让提示卡正好居中在真正的画布上，也不会被工具箱盖住 */
+  padding: 18px 18px 18px 112px;
   pointer-events: none;
 }
 .builder__emptyhintCard {
@@ -530,6 +611,8 @@ const run = () => {
   flex-direction: column;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 18px 26px;
   border-radius: 22px;
   border: 1.5px dashed var(--accent-border);
@@ -545,10 +628,12 @@ const run = () => {
   color: var(--text-h);
   font-size: 15px;
   font-weight: 750;
+  line-height: 1.5;
 }
 .builder__emptyhintSub {
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.55;
 }
 /* 画布右下角自带的缩放小工具条（替换 Blockly 默认灰控件） */
 .builder__zoombar {
@@ -602,6 +687,49 @@ const run = () => {
 .zoombtn--fit {
   font-size: 14px;
 }
+/* 清空后的撤销小提示（8 秒后自动消失） */
+.builder__undo {
+  position: absolute;
+  left: 116px;
+  bottom: 14px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 13px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: 0 10px 22px -14px rgba(150, 95, 65, 0.5);
+  backdrop-filter: blur(8px);
+}
+.builder__undobtn {
+  border: none;
+  border-radius: 999px;
+  padding: 5px 11px;
+  background: var(--accent-bg);
+  color: var(--text-h);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 750;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+.builder__undobtn:hover {
+  background: var(--accent-border);
+  transform: translateY(-1px);
+}
+.undo-enter-active,
+.undo-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.undo-enter-from,
+.undo-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
 
 /* ===== 右侧面板 ===== */
 .builder__panel {
@@ -630,9 +758,75 @@ const run = () => {
   color: var(--text-h);
   margin-bottom: 9px;
 }
+.panelcard__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.panelcard__head .panelcard__title {
+  margin-bottom: 0;
+}
+.panelstale {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--accent-bg);
+  border: 1px dashed var(--accent-border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
 .panelcard--muted {
   background: color-mix(in srgb, var(--panel) 62%, var(--code-bg));
   box-shadow: none;
+}
+
+/* 桌面宽屏：右侧三张卡片正好占满一屏，代码区在卡片内部滚动，运行结果永远看得见 */
+@media (min-width: 981px) {
+  .builder__panel {
+    overflow-y: hidden;
+  }
+  .panelcard--code {
+    flex: 1 1 0;
+    min-height: 150px;
+    display: flex;
+    flex-direction: column;
+  }
+  .panelcard--code :deep(.code) {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .panelcard--code :deep(.code__top) {
+    flex: 0 0 auto;
+  }
+  .panelcard--code :deep(.code__pre) {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .panelcard--result {
+    flex: 0 0 auto;
+    max-height: 235px;
+    display: flex;
+    flex-direction: column;
+  }
+  .panelcard--result .panelout,
+  .panelcard--result .panelerror {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+  }
+  .panelcard--muted {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
 }
 .panelhint {
   color: var(--muted);
@@ -748,6 +942,20 @@ const run = () => {
   stroke: var(--border);
   stroke-width: 1.5px;
 }
+/* 代码卡片顶部工具条：窄屏别把「代码」两个字挤成竖排 */
+.builder :deep(.code__label) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.builder :deep(.code__meta) {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+}
+.builder :deep(.code__btn) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 /* 兜底：万一旧缓存里还有 Blockly 默认控件，也不要露出来 */
 .builder :deep(.blocklyZoom),
 .builder :deep(.blocklyTrash) {
@@ -799,11 +1007,99 @@ const run = () => {
     overflow-y: visible;
     padding-right: 0;
   }
+  .panelcard--code :deep(.code__pre) {
+    max-height: 300px;
+  }
+  .panelcard--result .panelout,
+  .panelcard--result .panelerror {
+    max-height: 240px;
+  }
 }
 @media (max-width: 700px) {
   .builder__bar {
     padding: 10px 12px;
     gap: 8px;
+  }
+}
+/* 手机窄屏：顶栏按钮压缩到一行，提示卡别被工具箱挡住 */
+@media (max-width: 520px) {
+  .builder__bar {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+  .builder__back {
+    width: 30px;
+    height: 30px;
+    font-size: 14px;
+  }
+  .builder__brand {
+    gap: 4px;
+  }
+  .builder__title {
+    font-size: 15px;
+    letter-spacing: 0.2px;
+  }
+  .builder__bar .btn2 {
+    padding: 6px 8px;
+    font-size: 11.5px;
+  }
+  .builder__run {
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+  .builder__examples {
+    gap: 4px;
+    padding: 4px 6px;
+    border-radius: 14px;
+  }
+  .builder__examplesLabel {
+    font-size: 11px;
+  }
+  .builder__examples .btn2 {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .builder__main {
+    padding: 10px 8px 12px;
+    gap: 10px;
+  }
+  .builder__hint {
+    padding: 7px 11px;
+    font-size: 12px;
+  }
+  .builder__emptyhint {
+    padding: 12px 12px 12px 102px;
+  }
+  .builder__emptyhintCard {
+    padding: 14px 14px;
+    gap: 4px;
+    border-radius: 18px;
+  }
+  .builder__emptyhintEmoji {
+    font-size: 26px;
+  }
+  .builder__emptyhintTitle {
+    font-size: 13.5px;
+  }
+  .builder__emptyhintSub {
+    font-size: 11px;
+  }
+  .builder__zoombar {
+    right: 10px;
+    bottom: 10px;
+    padding: 4px;
+    gap: 2px;
+  }
+  .zoombtn {
+    width: 28px;
+    height: 28px;
+    font-size: 16px;
+  }
+  .builder__undo {
+    left: 106px;
+    bottom: 52px;
+    font-size: 12px;
+    padding: 6px 7px 6px 11px;
   }
 }
 </style>

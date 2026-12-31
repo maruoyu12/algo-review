@@ -133,7 +133,7 @@ export function initBlocks() {
 
   // 循环保险丝：生成的代码里每个循环都会消耗步数，超限自动停止
   javascriptGenerator.INFINITE_LOOP_TRAP =
-    'if(--__loopLimit__ < 0) throw new Error("循环步数超限，已自动停止（检查循环条件是否收敛）");\n'
+    'if(--__loopLimit__ < 0) throw new Error("循环太多啦，已自动停下（看看循环条件是不是写错了）");\n'
 }
 
 // ---- 工具箱：按“孩子想做什么”分区，每区配一句大白话说明 ----
@@ -352,6 +352,7 @@ function arrLen(ws, id) {
 export const EXAMPLES = [
   {
     name: '示例：自己搭冒泡排序',
+    hint: '🍬 冒泡排序：从左到右两两比较，左边比右边大就交换，最大的数会像泡泡一样“浮”到最后',
     build(ws) {
       const V = {}
       for (const name of ['数组', 'n', 'i', 'j']) V[name] = ensureVar(ws, name)
@@ -428,6 +429,7 @@ export const EXAMPLES = [
   },
   {
     name: '示例：自己搭二分查找',
+    hint: '🍬 二分查找：每次看中间那个数，比目标大就往左找，比目标小就往右找，一次排除一半',
     build(ws) {
       const V = {}
       for (const name of ['数组', '目标', 'low', 'high', 'mid', '位置']) V[name] = ensureVar(ws, name)

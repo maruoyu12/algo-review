@@ -5,6 +5,7 @@ import AlgoVisualizer from './AlgoVisualizer.vue'
 import { checkInputLimits, friendlyJsonError } from '../logic/input-guard'
 import { ALGORITHMS } from '../data'
 import { buildQuizQuestions } from './quizQuestions'
+import { buildAiCheckQuestions } from './aiCheckQuestions'
 import { useProgress, MASTERY_LEVELS } from '../composables/useProgress'
 import { useQuizBook } from '../composables/useQuizBook'
 
@@ -34,6 +35,39 @@ const qExplain = ref({})
 
 const questions = computed(() => buildQuizQuestions(props.algo, ALGORITHMS))
 const solvedCount = computed(() => questions.value.filter((q) => qDone.value[q.id]).length)
+
+// 「AI 时代看懂代码」小栏目：本地判断 / 找错题，结果同样记入错题本
+const aiQuestions = computed(() => buildAiCheckQuestions(props.algo))
+const aiSolved = computed(() => aiQuestions.value.filter((q) => aiDone.value[q.id]).length)
+const aiPicks = ref({})
+const aiDone = ref({})
+const aiWrong = ref({})
+const aiExplain = ref({})
+
+const resetAiWork = () => {
+  aiPicks.value = {}
+  aiDone.value = {}
+  aiWrong.value = {}
+  aiExplain.value = {}
+}
+
+const answerAi = (q, oi) => {
+  if (aiDone.value[q.id]) return
+  aiPicks.value = { ...aiPicks.value, [q.id]: oi }
+  if (oi === q.answer) {
+    aiDone.value = { ...aiDone.value, [q.id]: true }
+    recordAttempt({ algoId: props.algo.id, questionId: q.id, correct: true })
+  } else {
+    const cur = aiWrong.value[q.id] ?? []
+    if (!cur.includes(oi)) aiWrong.value = { ...aiWrong.value, [q.id]: [...cur, oi] }
+    recordAttempt({ algoId: props.algo.id, questionId: q.id, correct: false })
+  }
+}
+
+const revealAi = (q) => {
+  aiExplain.value = { ...aiExplain.value, [q.id]: true }
+  recordReveal({ algoId: props.algo.id, questionId: q.id })
+}
 const codeHint = computed(() => {
   const all = String(props.algo.code?.js ?? '')
     .split('\n')
@@ -100,6 +134,7 @@ watch(
     errorText.value = ''
     revealed.value = false
     resetQuizWork()
+    resetAiWork()
     // 打开即记一次“复习过”（供今日复习排序用）
     markReviewed(props.algo.id)
   },
@@ -111,6 +146,7 @@ watch(
   (q) => {
     if (q) revealed.value = false
     resetQuizWork()
+    resetAiWork()
   },
 )
 
@@ -377,6 +413,66 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
         <CodeBlock :code="algo.code" />
       </div>
     </details>
+
+    <!-- A4：AI 时代看懂代码 · 判断 / 找错小栏目 -->
+    <section class="card ai-card">
+      <div class="ai-card__head">
+        <div>
+          <div class="card__title">🤖 AI 时代看懂代码 · 小验收</div>
+          <div class="card__hint">
+            AI 很会写代码，但也会写错。做 {{ aiQuestions.length }} 道「判断 AI 说的对不对 /
+            找错误」小题，练出检查 AI 的眼光。
+          </div>
+        </div>
+        <span class="ai-card__score">答对 {{ aiSolved }} / {{ aiQuestions.length }}</span>
+      </div>
+      <div v-if="aiQuestions.length && aiSolved === aiQuestions.length" class="ai-card__done" role="status">
+        🎉 全部答对！你已经能看出 AI 代码里的小毛病啦。
+      </div>
+      <div class="qz ai-qz">
+        <div v-for="(q, qi) in aiQuestions" :key="q.id" class="qz__item">
+          <div class="qz__prompt">
+            <span class="qz__no">{{ qi + 1 }}</span>
+            <span>{{ q.prompt }}</span>
+          </div>
+          <pre v-if="q.snippet" class="ai-snippet"><code>{{ q.snippet }}</code></pre>
+          <div class="qz__opts">
+            <button
+              v-for="(opt, oi) in q.options"
+              :key="oi"
+              class="qz__opt"
+              :class="{
+                'qz__opt--right': aiDone[q.id] && oi === q.answer,
+                'qz__opt--wrong': (aiWrong[q.id] || []).includes(oi),
+                'qz__opt--picked':
+                  aiPicks[q.id] === oi && !aiDone[q.id] && !(aiWrong[q.id] || []).includes(oi),
+              }"
+              type="button"
+              :disabled="aiDone[q.id] || (aiWrong[q.id] || []).includes(oi)"
+              @click="answerAi(q, oi)"
+            >
+              <span class="qz__mark" aria-hidden="true">
+                {{ aiDone[q.id] && oi === q.answer ? '✅' : (aiWrong[q.id] || []).includes(oi) ? '❌' : '○' }}
+              </span>
+              <span>{{ opt }}</span>
+            </button>
+          </div>
+          <div v-if="aiDone[q.id]" class="qz__explain qz__explain--ok" role="status">
+            ✅ 答对了！{{ q.explain }}
+          </div>
+          <div v-else-if="aiExplain[q.id]" class="qz__explain" role="status">
+            💡 {{ q.explain }}
+            <span v-if="(aiWrong[q.id] || []).length" class="qz__retry">（现在再选一次试试）</span>
+          </div>
+          <div v-else-if="(aiWrong[q.id] || []).length" class="qz__wrong" role="status">
+            ❌ 再检查一下 AI 的写法，也可以点「不会，看解析」。
+          </div>
+          <div v-if="!aiDone[q.id] && !aiExplain[q.id]" class="qz__foot">
+            <button class="qz__link" type="button" @click="revealAi(q)">不会，看解析</button>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section v-if="algo.examples?.length" class="card" :class="blur(revealed)">
       <div class="card__title">📝 更多例子 · 验证自己懂没懂</div>
@@ -964,6 +1060,65 @@ const blur = (revealed) => ({ 'blur-when-quiz': props.quiz && !revealed })
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A4：AI 时代看懂代码小栏目 */
+.ai-card {
+  border-color: color-mix(in srgb, #f59e0b 32%, var(--border));
+  background:
+    radial-gradient(360px 160px at 100% 0%, color-mix(in srgb, #f59e0b 10%, transparent), transparent 70%),
+    var(--panel);
+}
+.ai-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.ai-card__head .card__title {
+  margin-bottom: 4px;
+}
+.ai-card__head .card__hint {
+  margin-bottom: 0;
+}
+.ai-card__score {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #f59e0b 40%, var(--border));
+  background: color-mix(in srgb, #f59e0b 10%, var(--panel));
+  color: var(--text-h);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ai-card__done {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, #22c55e 42%, var(--border));
+  background: color-mix(in srgb, #22c55e 10%, var(--panel));
+  color: var(--text-h);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.ai-qz {
+  margin-top: 2px;
+}
+.ai-snippet {
+  margin: -2px 0 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  color: var(--text-h);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 </style>

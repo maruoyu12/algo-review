@@ -290,6 +290,7 @@ onBeforeUnmount(() => {
 
           <div class="dq__qmeta">
             <span class="dq__algotag">🧩 {{ currentQuestion.algoTitle }}</span>
+            <span v-if="currentQuestion.kind === 'ai'" class="dq__aitag">🤖 AI 审题</span>
             <span v-if="currentQuestion.reason" class="dq__reason">
               {{ currentQuestion.reason }}
             </span>
@@ -626,6 +627,17 @@ onBeforeUnmount(() => {
   background: var(--accent-bg);
   color: var(--text-h);
   font-size: 12px;
+  font-weight: 700;
+}
+.dq__aitag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #f59e0b 45%, var(--border));
+  background: color-mix(in srgb, #f59e0b 10%, var(--panel));
+  color: var(--text-h);
+  font-size: 11.5px;
   font-weight: 700;
 }
 .dq__reason {

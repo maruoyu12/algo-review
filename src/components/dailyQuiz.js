@@ -1,20 +1,20 @@
 // 今日 5 题推荐：纯本地计算，综合「错题 + 没掌握 + 最久没看」打分
 import { buildQuizQuestions } from './quizQuestions'
+import { buildAiCheckQuestions } from './aiCheckQuestions'
 
 export const DAILY_COUNT = 5
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** 把全部算法的随堂小题摊平成题库 */
+/** 把全部算法的随堂小题 + AI 审题摊平成题库 */
 export function buildQuestionPool(algos) {
   const list = algos ?? []
-  return list.flatMap((algo) =>
-    buildQuizQuestions(algo, list).map((q) => ({
-      ...q,
-      algoId: algo.id,
-      algoTitle: algo.title,
-      algoCategory: algo.category,
-    })),
-  )
+  return list.flatMap((algo) => {
+    const meta = { algoId: algo.id, algoTitle: algo.title, algoCategory: algo.category }
+    return [
+      ...buildQuizQuestions(algo, list).map((q) => ({ ...q, ...meta })),
+      ...buildAiCheckQuestions(algo).map((q) => ({ ...q, ...meta })),
+    ]
+  })
 }
 
 function buildReason({ rec, prog, ageDays, lastAt }) {

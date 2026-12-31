@@ -183,7 +183,7 @@ export const TOOLBOX_GROUPS = [
 ]
 
 export const TOOLBOX_HINTS = Object.fromEntries(TOOLBOX_GROUPS.map((g) => [g.name, g.hint]))
-export const DEFAULT_TOOLBOX_HINT = '👆 点左边分类挑积木，拖到画布上拼起来；不会搭可以先点「🍬 示例」看一遍'
+export const DEFAULT_TOOLBOX_HINT = '👆 点左边分类挑积木，拖到画布上拼起来；不会搭可以先点「🍬 示范」看一遍'
 
 export function buildToolbox() {
   return {
@@ -441,15 +441,48 @@ export function buildTaskStep(ws, stepNumber) {
 
 export const EXAMPLES = [
   {
-    name: '示例：自己搭冒泡排序',
+    name: '冒泡排序示范',
     hint: '🍬 冒泡排序：从左到右两两比较，左边比右边大就交换，最大的数会像泡泡一样“浮”到最后',
+    predict: {
+      q: '先猜一猜：把 [5, 3, 8, 2, 1] 从小到大排，第一轮结束后最大的数字会跑到哪里？',
+      options: ['跑到最前面', '跑到最后面', '还在中间不动'],
+      answer: 1,
+      explain: '冒泡排序每一轮都会把当前最大的数“冒”到最后面，所以第一轮结束后 8 会在最后。',
+    },
+    modify: {
+      label: '🔧 改一改：数组换成 3,1,2',
+      tip: '改好啦！数组变成 [3, 1, 2]，猜猜运行后会变成什么？',
+      run(ws) {
+        const arr = ws.getBlocksByType('pb_array', false)[0]
+        if (arr) arr.setFieldValue('3,1,2', 'VALUES')
+      },
+    },
     build(ws) {
       buildBubbleTask(ws, 5)
     },
   },
   {
-    name: '示例：自己搭二分查找',
+    name: '二分查找示范',
     hint: '🍬 二分查找：每次看中间那个数，比目标大就往左找，比目标小就往右找，一次排除一半',
+    predict: {
+      q: '先猜一猜：在 [1, 3, 4, 6, 7, 9, 11] 里找 7，第一次看到中间数 6 后，下一步会往哪边找？',
+      options: ['往 6 的左边找', '往 6 的右边找', '从第一个数重新找'],
+      answer: 1,
+      explain: '6 比 7 小，7 只可能在 6 的右边，所以下一次只看右半边。',
+    },
+    modify: {
+      label: '🔧 改一改：目标换成 9',
+      tip: '改好啦！目标从 7 换成了 9，运行看看「位置」会不会变。',
+      run(ws) {
+        const targetVar = ws.getVariable('目标', '')
+        if (!targetVar) return
+        const setBlock = ws
+          .getBlocksByType('variables_set', false)
+          .find((b) => b.getFieldValue('VAR') === targetVar.getId())
+        const numBlock = setBlock?.getInputTargetBlock('VALUE')
+        if (numBlock && numBlock.type === 'math_number') numBlock.setFieldValue('9', 'NUM')
+      },
+    },
     build(ws) {
       const V = {}
       for (const name of ['数组', '目标', 'low', 'high', 'mid', '位置']) V[name] = ensureVar(ws, name)

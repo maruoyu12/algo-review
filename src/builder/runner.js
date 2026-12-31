@@ -16,27 +16,27 @@ const cloneValue = (v) => {
 
 export function friendlyRunError(raw) {
   const msg = String(raw || '')
-  if (!msg) return '运行出了点小问题，检查一下积木有没有空着的格子。'
-  if (msg.includes('循环太多啦') || /call stack/i.test(msg)) {
-    return '循环停不下来啦！检查一下「重复做」的次数，或者「条件成立就重复」的条件是不是永远为真。'
+  if (!msg) return '运行出现错误，请检查是否有空着的输入格或写错的变量名。'
+  if (msg.includes('循环执行次数超过上限') || msg.includes('循环太多啦') || /call stack/i.test(msg)) {
+    return '循环无法正常结束：请检查「循环」的次数，或「当条件成立时循环」的条件是否始终为真。'
   }
   const notDefined = msg.match(/([\p{L}\p{N}_$]+)\s+is not defined/u)
   if (notDefined) {
-    return `有一个叫「${notDefined[1]}」的东西还没创建或名字写错了。先去找找「📦 变量盒」，确认它已经被「让 … 变成 …」装好，而且名字没有写错。`
+    return `变量「${notDefined[1]}」尚未定义或名称拼写不一致。请在「📦 变量」分类中创建并赋值，或检查变量名是否一致。`
   }
   if (/Cannot read propert|undefined is not an object|null is not an object/i.test(msg)) {
-    return '你取了一个还没有值的东西，或者下标超出范围了。检查一下数组里有没有这一项，索引是不是从 0 开始的。'
+    return '访问了尚未赋值或超出范围的数据。请检查数组是否包含该下标（下标从 0 开始）。'
   }
   if (/Assignment to constant/i.test(msg)) {
-    return '这个变量不能被改成别的值，换一个变量名字试试。'
+    return '该变量不能重新赋值，请更换变量名。'
   }
   if (/Invalid or unexpected token|Unexpected token|SyntaxError/i.test(msg)) {
-    return '积木拼出来的代码有一点语法问题：先看看有没有空着的格子，或者把出问题附近的积木重新拖一下。'
+    return '生成的代码有语法问题：请检查是否有未连接的输入格，或重新拖放出错位置附近的积木。'
   }
   if (/Maximum call stack/i.test(msg)) {
-    return '这段积木可能一直调用自己停不下来，检查一下重复和条件。'
+    return '调用层级过深，可能存在无法停止的递归或循环，请检查循环与终止条件。'
   }
-  return `运行出了点小问题：${msg}。先检查一下出问题附近的积木有没有空着的格子或写错的变量名。`
+  return `运行出错：${msg}。请检查出错位置附近的积木是否有空缺的输入格或变量名错误。`
 }
 
 export function runGenerated(code, { trace = false } = {}) {

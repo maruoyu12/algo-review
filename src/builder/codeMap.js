@@ -2,7 +2,16 @@
 // 1. 临时包裹 generator.scrub_，在每个积木生成的代码片段外包一对注释标记
 // 2. 从带标记的代码里算出每个积木占用的行范围，并去掉标记还原出真正的代码
 // 3. 生成「行号 → 积木 ID」的反查表（嵌套时优先内层积木）
-const MARKER_RE = /\/\*__(\/?)B:([A-Za-z0-9_-]+)__\*\//g
+// 标记里的积木 ID 先做 URI 编码，避免 Blockly 随机 ID 中的 % / * ( ) 等字符破坏标记解析
+const MARKER_RE = /\/\*__(\/?)B:(.+?)__\*\//g
+
+function decodeMarkerId(raw) {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
 
 export function parseMarkedCode(raw) {
   const rawRanges = {}
@@ -17,7 +26,7 @@ export function parseMarkedCode(raw) {
     for (let i = 0; i < text.length; i++) {
       if (text.charCodeAt(i) === 10) line++
     }
-    const id = m[2]
+    const id = decodeMarkerId(m[2])
     const isEnd = m[1] === '/'
     if (!rawRanges[id]) rawRanges[id] = { start: line, end: line }
     if (isEnd) rawRanges[id].end = line
@@ -65,7 +74,8 @@ export function generateCodeWithMap(generator, workspace) {
   const wrapped = function (block, code, thisOnly) {
     const out = prevScrub ? prevScrub.call(this, block, code, thisOnly) : code
     if (!block?.id || !out) return out
-    return `/*__B:${block.id}__*/${out}/*__/B:${block.id}__*/`
+    const markerId = encodeURIComponent(block.id)
+    return `/*__B:${markerId}__*/${out}/*__/B:${markerId}__*/`
   }
   generator.scrub_ = wrapped
   let raw = ''

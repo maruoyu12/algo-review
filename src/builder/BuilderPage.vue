@@ -64,7 +64,7 @@ const traceIndex = ref(-1)
 const tracePlaying = ref(false)
 const traceTruncated = ref(false)
 
-// 先猜一猜 / 小步示范弹窗状态
+// 预测 / 示例步骤弹窗状态
 const predict = ref(null)
 const taskDemoOpen = ref(false)
 const activeExampleIdx = ref(-1)
@@ -80,45 +80,63 @@ const currentMode = () => {
   return theme.value
 }
 
-// 根据画布上真实出现的积木推导「学会了什么」，空画布/清空/撤销后自动跟着变
+// 根据画布上真实出现的积木推导「学会了什么」，空画布/清空/撤销后自动更新
 const SKILL_RULES = [
-  { key: 'order', emoji: '🧱', label: '顺序', tip: '积木一块接一块，从上往下按顺序做', types: [] },
+  { key: 'order', emoji: '🧱', label: '顺序', tip: '按从上到下的顺序依次执行积木', types: [] },
   {
     key: 'loop',
     emoji: '🔁',
     label: '循环',
-    tip: '让一段积木重复做好多遍',
+    tip: '重复执行一段积木，减少重复代码',
     types: ['controls_repeat_ext', 'controls_for', 'controls_whileUntil', 'controls_forEach'],
   },
   {
     key: 'condition',
-    emoji: '🤔',
-    label: '条件',
-    tip: '如果条件成立就做，不成立就走「不然」',
+    emoji: '🔀',
+    label: '条件判断',
+    tip: '根据条件是否成立，选择执行不同分支',
     types: ['controls_if'],
+  },
+  {
+    key: 'function',
+    emoji: '🧩',
+    label: '函数',
+    tip: '把一段逻辑封装成函数，通过参数和返回值复用',
+    types: [
+      'procedures_defnoreturn',
+      'procedures_defreturn',
+      'procedures_callnoreturn',
+      'procedures_callreturn',
+    ],
   },
   {
     key: 'variable',
     emoji: '📦',
     label: '变量',
-    tip: '用变量盒记住数据，随时拿来用或换新值',
+    tip: '用变量保存数据，可以随时读取或重新赋值',
     types: ['variables_set', 'variables_get', 'math_change'],
   },
   {
     key: 'array',
-    emoji: '🧺',
+    emoji: '📚',
     label: '数组',
-    tip: '把一串数字放进篮子，按位置取、换、交换',
+    tip: '按索引访问数组元素，支持读取、修改、交换和求长度',
     types: ['pb_array', 'lists_length', 'lists_getIndex', 'lists_setIndex', 'pb_swap', 'lists_create_with'],
   },
   {
     key: 'math',
     emoji: '🔢',
-    label: '计算',
-    tip: '用加减乘除和取整算数字',
+    label: '算术运算',
+    tip: '进行加、减、乘、除、取余和取整运算',
     types: ['math_number', 'math_arithmetic', 'math_modulo', 'math_round'],
   },
-  { key: 'output', emoji: '📢', label: '输出', tip: '把结果输出到右边，看看算得对不对', types: ['pb_print'] },
+  {
+    key: 'output',
+    emoji: '📢',
+    label: '输出',
+    tip: '把结果输出到右侧运行结果面板，用于验证程序',
+    types: ['pb_print'],
+  },
 ]
 
 const regen = () => {
@@ -174,29 +192,35 @@ const describeBlock = (blockId) => {
   const vName = blockVarName(block)
   switch (block.type) {
     case 'variables_set':
-      return vName ? `让「${vName}」变成新值` : '给变量盒换新值'
+      return vName ? `变量赋值：设置「${vName}」的值` : '变量赋值'
     case 'math_change':
-      return vName ? `让「${vName}」加一点` : '给变量加一点'
+      return vName ? `变量「${vName}」增加数值` : '增加变量值'
     case 'controls_repeat_ext':
-      return '准备开始一轮「重复做」'
+      return '循环：开始新一轮执行'
     case 'controls_for':
-      return '开始「数着次数重复做」'
+      return '计数循环：更新循环变量'
     case 'controls_whileUntil':
-      return '检查「条件成立就重复」的条件'
+      return '条件循环：检查循环条件'
     case 'controls_forEach':
-      return '开始挨个拿出数组里的每一项'
+      return '遍历数组：取出下一项'
     case 'controls_if':
-      return '检查「如果」条件成不成立'
+      return '条件判断：检查「如果」条件'
     case 'pb_swap':
-      return '交换数组里的两个数'
+      return '交换数组中的两个元素'
     case 'pb_print':
-      return '把结果输出到右边'
+      return '输出结果到运行结果面板'
     case 'text_print':
-      return '打印一段文字'
+      return '输出文本'
     case 'lists_setIndex':
-      return '把数组里的某一项换成新值'
+      return '修改数组中的元素'
+    case 'procedures_defnoreturn':
+    case 'procedures_defreturn':
+      return '定义函数'
+    case 'procedures_callnoreturn':
+    case 'procedures_callreturn':
+      return '调用函数'
     default:
-      return '执行这一块积木'
+      return '执行当前积木'
   }
 }
 
@@ -208,7 +232,7 @@ const formatTraceValue = (value) => {
     )
     return value.length > 12 ? `[${items.slice(0, 12).join(', ')}, …]` : `[${items.join(', ')}]`
   }
-  if (typeof value === 'boolean') return value ? '对' : '错'
+  if (typeof value === 'boolean') return value ? '真' : '假'
   if (typeof value === 'string') return `"${value}"`
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
@@ -373,7 +397,7 @@ const onCodeClick = (line) => {
   if (!(jsCode.value.split('\n')[line] ?? '').trim()) return
   const id = lineToBlock.value[line]
   if (!id) {
-    flashCodeNotice('这一行是自动生成的变量声明（对应左边「📦 变量盒」的积木），没有单独对应的一块积木。')
+    flashCodeNotice('这一行是自动生成的变量声明（对应左侧「📦 变量」分类的积木），没有单独对应的积木块。')
     return
   }
   if (!ws || !ws.getBlockById(id)) return
@@ -441,97 +465,99 @@ const growthMessage = computed(() => {
   const keys = new Set(activeSkills.value.map((s) => s.key))
   if (!keys.size) return ''
   const learned = []
-  if (keys.has('loop')) learned.push('用循环重复做事')
-  if (keys.has('condition')) learned.push('用条件做判断')
-  if (keys.has('array')) learned.push('用数组管理一串数字')
-  else if (keys.has('variable')) learned.push('用变量记住中间结果')
-  if (learned.length < 2 && keys.has('math')) learned.push('做加减乘除计算')
-  if (!learned.length && keys.has('output')) learned.push('把结果输出出来')
-  const sentence = learned.slice(0, 3).join('、') || '把积木按顺序拼起来'
+  if (keys.has('loop')) learned.push('循环')
+  if (keys.has('condition')) learned.push('条件判断')
+  if (keys.has('function')) learned.push('函数')
+  if (keys.has('array')) learned.push('数组')
+  else if (keys.has('variable')) learned.push('变量')
+  if (keys.has('math')) learned.push('算术运算')
+  if (!learned.length && keys.has('output')) learned.push('输出')
+  if (!learned.length) learned.push('顺序执行')
+  const sentence = learned.slice(0, 4).join('、')
   return runResult.value?.ok
-    ? `运行成功！孩子学会了${sentence}，还能自己验证结果对不对，真棒！`
-    : `已经学会了：${sentence}。点「运行」验证一下吧。`
+    ? `运行成功！当前用到了：${sentence}，并已确认输出结果正确。`
+    : `当前用到了：${sentence}。点「运行」验证结果。`
 })
 
-// ===== 小熊排队任务：5 个生活化小步，每步只引入一个新积木 =====
+// ===== 冒泡排序分步练习：5 个步骤，每步引入一个新概念 =====
 const TASK_STEPS = [
   {
     key: 'array',
-    newBlock: '🧺 数组篮',
-    title: '把 5 个数字装进数组篮',
-    tip: '点左边「🧺 数组篮」，把「数组 [ ]」拖到画布，放进「让 数组 变成 …」的格子里，数字改成 5,3,8,2,1。',
+    newBlock: '📚 数组',
+    title: '定义数组并赋值',
+    tip: '点左侧「📦 变量」创建变量「数组」，把「设置 数组 为 …」放到画布；再把「📚 数组」里的「数组 [ ]」放进右侧输入格，元素改为 5,3,8,2,1。',
   },
   {
     key: 'length',
-    newBlock: '🧺 数组篮 · 数一数',
-    title: '数一数篮子里有几个数字',
-    tip: '再点「🧺 数组篮」，把「…里有几项」拖出来，接在「让 n 变成 …」后面，让 n 记住数组的长度。',
+    newBlock: '📚 数组 · 长度',
+    title: '获取数组长度',
+    tip: '点左侧「📚 数组」，把「… 的长度」拖到「设置 n 为 …」右侧输入格，并在其中放入变量「数组」，使 n = 数组.length。',
   },
   {
     key: 'loop',
-    newBlock: '🔁 重复做',
-    title: '用两层「重复做」帮小熊一轮轮排队',
-    tip: '点左边「🔁 重复做」，拖出「重复 … 次 就做」：外面一层管轮数（n-1），里面一层管两两比较（n-1-i）。',
+    newBlock: '🔁 循环',
+    title: '构建嵌套循环',
+    tip: '点左侧「🔁 循环」，拖出「循环 … 次」：外层循环 n-1 次（控制轮数），内层循环 n-1-i 次（控制每轮比较次数），内层放入外层循环体。',
   },
   {
     key: 'if',
-    newBlock: '🤔 做选择 + 🧺 交换',
-    title: '左边比右边大，就交换它们',
-    tip: '在「🤔 做选择」拖出「如果 … 就做」，条件放「数组[j] > 数组[j+1]」；在「🧺 数组篮」找「交换 第…项 ↔ 第…项」放进「就做」里。',
+    newBlock: '🔀 条件判断 + 数组交换',
+    title: '条件判断与元素交换',
+    tip: '点「🔀 条件判断」拖出「如果 … 那么」，条件用「⚖️ 比较与逻辑」设置为 数组[j] > 数组[j+1]；点「📚 数组」找到「交换 … 中第 … 项与第 … 项」放进「那么」分支。',
   },
   {
     key: 'print',
     newBlock: '📢 输出',
-    title: '把排好队的数组输出看看',
-    tip: '点左边「📢 输出」，把「输出 …」接在最后，放入变量「数组」，再点「▶ 运行并检查」。',
+    title: '输出排序结果',
+    tip: '点左侧「📢 输出」，把「输出 …」接到程序末尾，放入变量「数组」，再点「▶ 运行并检查」。',
   },
 ]
 
-// 每一步点「👀 看这一小步」时显示的静态示意（不改画布）
+// 每一步点「👀 查看示例步骤」时显示的静态示意（不改画布）
 const TASK_DEMOS = [
   {
-    title: '把数组篮放进「让 数组 变成 …」的格子里',
-    blocks: [{ text: '让 数组 变成  [ 5, 3, 8, 2, 1 ]', tone: 'main' }],
-    note: '先把「让 数组 变成 …」放到画布上，再把「数组 [ ]」拖进它右边的格子里，点一下数字改成 5,3,8,2,1。',
+    title: '第 1 步：定义数组并赋值',
+    blocks: [{ text: '设置 数组 为 [5, 3, 8, 2, 1]', tone: 'main' }],
+    note: '把「设置 变量 为 …」放到画布，将变量命名为 数组；把「数组 [ ]」拖进右侧输入格，点击数字改为 5,3,8,2,1。',
   },
   {
-    title: '让 n 记住数组里有几项',
+    title: '第 2 步：获取数组长度',
     blocks: [
-      { text: '让 数组 变成  [ 5, 3, 8, 2, 1 ]', tone: 'soft' },
-      { text: '让 n 变成  （数组 里有几项）', tone: 'main' },
+      { text: '设置 数组 为 [5, 3, 8, 2, 1]', tone: 'soft' },
+      { text: '设置 n 为 数组 的长度', tone: 'main' },
     ],
-    note: '把「…里有几项」拖到「让 n 变成 …」右边的格子里，再在它里面放上变量「数组」。',
+    note: '把「… 的长度」拖到「设置 n 为 …」右侧输入格，并在其中放入变量「数组」，这样 n = 数组.length。',
   },
   {
-    title: '两层「重复做」叠在一起',
+    title: '第 3 步：嵌套循环',
     blocks: [
-      { text: '重复 （n-1）次 就做', tone: 'main' },
-      { text: '↳ 重复 （n-1-i）次 就做', tone: 'main', indent: 22 },
-      { text: '    （里面先空着，下一步放比较和交换）', tone: 'soft', indent: 36 },
+      { text: '循环 (n-1) 次：', tone: 'main' },
+      { text: '↳ 循环 (n-1-i) 次：', tone: 'main', indent: 22 },
+      { text: '（循环体下一步填入比较与交换）', tone: 'soft', indent: 36 },
     ],
-    note: '外面一层管一共扫几轮，里面一层管每一轮比较几次。里面这块要住在外面那块的肚子里。',
+    note: '外层循环控制排序轮数（n-1 轮），内层循环控制每轮比较次数（n-1-i 次）。内层循环必须放在外层循环的执行区域内。',
   },
   {
-    title: '在循环里面做「如果…就交换」',
+    title: '第 4 步：条件判断与元素交换',
     blocks: [
-      { text: '重复 （n-1）次 就做', tone: 'soft' },
-      { text: '↳ 重复 （n-1-i）次 就做', tone: 'soft', indent: 18 },
-      { text: '   ↳ 如果 数组[j] > 数组[j+1] 就做', tone: 'main', indent: 36 },
-      { text: '       ↳ 交换 数组 的第 j+1 项 ↔ 第 j+2 项', tone: 'main', indent: 54 },
+      { text: '循环 (n-1) 次：', tone: 'soft' },
+      { text: '↳ 循环 (n-1-i) 次：', tone: 'soft', indent: 18 },
+      { text: '↳ 如果 数组[j] > 数组[j+1]：', tone: 'main', indent: 36 },
+      { text: '↳ 交换 数组 中第 j+1 项与第 j+2 项', tone: 'main', indent: 54 },
     ],
-    note: '「如果」放进循环的肚子里；「交换」还要再放进「如果…就做」的肚子里，条件成立才会交换。',
+    note: '「如果 … 那么」放入内层循环；「交换 …」放入「那么」分支，只有当 数组[j] > 数组[j+1] 时才交换。',
   },
   {
-    title: '最后把数组输出出来',
+    title: '第 5 步：输出数组',
     blocks: [
-      { text: '……（前面排好队的积木）', tone: 'soft' },
-      { text: '输出  数组', tone: 'main' },
+      { text: '……（前面的排序积木）', tone: 'soft' },
+      { text: '输出 数组', tone: 'main' },
     ],
-    note: '把「输出 …」接在最下面，格子里放变量「数组」，然后点「▶ 运行并检查」。',
+    note: '把「输出 …」接在程序末尾，放入变量「数组」，然后点击「▶ 运行并检查」。',
   },
 ]
 
-const TASK_FOCUS = [['数组篮', '变量盒'], ['数组篮', '变量盒'], ['重复做'], ['做选择', '数组篮'], ['输出']]
+const TASK_FOCUS = [['数组', '变量'], ['数组', '变量'], ['循环'], ['条件判断', '数组'], ['输出']]
 
 const taskActive = ref(false)
 const taskStep = ref(0)
@@ -544,7 +570,7 @@ const activeExample = computed(() =>
   activeExampleIdx.value >= 0 ? EXAMPLES[activeExampleIdx.value] || null : null,
 )
 const taskSummaryText =
-  '🐻 今天完成了小熊排队任务：帮 [5, 3, 8, 2, 1] 排好队啦！\n学会了：数组篮装数字 → 数数组长度 → 两层重复做 → 条件判断和交换 → 输出结果。'
+  '冒泡排序分步练习完成：将数组 [5, 3, 8, 2, 1] 按升序排列为 [1, 2, 3, 5, 8]。\n用到的概念：数组、数组长度、嵌套循环、条件判断、元素交换、输出。'
 
 const taskOutputOk = () => {
   const logs = (runResult.value?.logs ?? []).map((x) => String(x).trim()).filter(Boolean)
@@ -611,8 +637,8 @@ const validateTask = () => {
         return {
           ok: false,
           msg: byType('pb_array').length
-            ? '找到数组篮啦！把它放进「让 数组 变成 …」右边的格子里，再给变量盒起名叫「数组」。'
-            : '先找到「让 数组 变成 …」：点左边「📦 变量盒」或「🧺 数组篮」，把「数组 [ ]」放进「让 数组 变成 …」的格子里。',
+            ? '已找到「数组」积木，请把它放进「设置 数组 为 …」右侧输入格，并将变量名设为「数组」。'
+            : '先创建变量「数组」：点左侧「📦 变量」创建变量并命名为「数组」，把「设置 数组 为 …」放到画布，再将「📚 数组」里的「数组 [ ]」放进右侧输入格。',
         }
       }
       const arrSet = arrSets[0]
@@ -620,21 +646,21 @@ const validateTask = () => {
       if (!arr || arr.type !== 'pb_array') {
         return {
           ok: false,
-          msg: '数组篮要放进「让 数组 变成 …」右边的格子里：点「🧺 数组篮」把「数组 [ ]」拖进那个格子。',
+          msg: '把「数组 [ ]」积木放进「设置 数组 为 …」右侧的输入格：点左侧「📚 数组」找到它。',
         }
       }
       const values = String(arr.getFieldValue('VALUES') ?? '').replace(/\s/g, '')
       if (values !== '5,3,8,2,1') {
-        return { ok: false, msg: '数组篮找到啦！把里面的数字改成 5, 3, 8, 2, 1。' }
+        return { ok: false, msg: '数组元素需要改为 5, 3, 8, 2, 1。' }
       }
-      return { ok: true, msg: '数组篮放好啦！5、3、8、2、1 都装进「数组」这个变量盒了。' }
+      return { ok: true, msg: '第 1 步完成：数组 = [5, 3, 8, 2, 1]。' }
     }
     case 1: {
       const nSet = varSets.find((b) => blockVarName(b) === 'n')
       if (!nSet) {
         return {
           ok: false,
-          msg: '还差「让 n 变成 …」：点左边「📦 变量盒」新建一个叫 n 的变量盒，把「让 n 变成 …」放到画布上。',
+          msg: '还差「设置 n 为 …」：点左侧「📦 变量」创建变量 n，把「设置 n 为 …」放到画布。',
         }
       }
       const lengthBlocks = byType('lists_length')
@@ -645,36 +671,36 @@ const validateTask = () => {
         return {
           ok: false,
           msg: lengthBlocks.length
-            ? '「…里有几项」里还要放上变量「数组」，它才知道要数谁。'
-            : '还差「数一数」：点左边「🧺 数组篮」，把「…里有几项」拖到「让 n 变成 …」右边的格子里，里面放变量「数组」。',
+            ? '「… 的长度」积木里还要放入变量「数组」，表示求 数组.length。'
+            : '点左侧「📚 数组」，把「… 的长度」拖到「设置 n 为 …」右侧输入格，并在其中放入变量「数组」。',
         }
       }
       if (!contains(inputOf(nSet, 'VALUE'), (x) => x === goodLength)) {
         return {
           ok: false,
-          msg: '把「…里有几项」放进「让 n 变成 …」右边的格子里，这样 n 才能记住数组的长度。',
+          msg: '把「… 的长度」放进「设置 n 为 …」右侧输入格，使 n = 数组.length。',
         }
       }
-      return { ok: true, msg: '数出来啦！n 记住了数组里有 5 项，后面循环就知道要比几轮。' }
+      return { ok: true, msg: '第 2 步完成：n = 数组.length = 5。' }
     }
     case 2: {
       if (!loops.length) {
-        return { ok: false, msg: '还没看到「重复做」：点左边「🔁 重复做」，拖一块「重复 … 次 就做」。' }
+        return { ok: false, msg: '还没看到「循环」：点左侧「🔁 循环」，拖出「循环 … 次」积木。' }
       }
       if (loops.length < 2) {
         return {
           ok: false,
-          msg: '放了一块「重复做」！冒泡排序需要两层：再放一块，并把它放进外面那块的肚子里。',
+          msg: '已经放了一块「循环」。冒泡排序需要两层循环：再放一块，并把它放进外层循环的执行区域。',
         }
       }
       const nested = loops.some((outer) => loops.some((inner) => inner !== outer && isInside(inner, outer)))
       if (!nested) {
         return {
           ok: false,
-          msg: '有两块「重复做」啦，不过它们现在是分开的：把里面那块拖进外面那块的肚子里，这样才是两层循环。',
+          msg: '两块「循环」目前是分开的：把内层循环拖进外层循环的执行区域，形成嵌套循环。',
         }
       }
-      return { ok: true, msg: '两层「重复做」都叠好啦！外面一轮轮扫，里面一对对比较。' }
+      return { ok: true, msg: '第 3 步完成：两层循环嵌套正确（外层控制轮数，内层控制每轮比较次数）。' }
     }
     case 3: {
       const ifBlocks = byType('controls_if')
@@ -683,8 +709,8 @@ const validateTask = () => {
         return {
           ok: false,
           msg: ifBlocks.length
-            ? '「如果…就做」要拖进两层「重复做」的肚子里，不然它不会在每一轮都检查哦。'
-            : '还差「如果…就做」：点左边「🤔 做选择」拖一块放进循环里。',
+            ? '「如果 … 那么」需要放进循环体内，才能在每轮比较时执行判断。'
+            : '还差「条件判断」：点左侧「🔀 条件判断」，拖出「如果 … 那么」放进循环体。',
         }
       }
       const swaps = byType('pb_swap')
@@ -693,8 +719,8 @@ const validateTask = () => {
         return {
           ok: false,
           msg: swaps.length
-            ? '「交换」找到啦，不过要放进「如果…就做」的肚子里，条件成立才会交换。'
-            : '条件积木找到啦！还差「交换 第…项 ↔ 第…项」：点左边「🧺 数组篮」找一找，放进「如果…就做」里。',
+            ? '「交换」需要放进「如果 … 那么」的「那么」分支里，只有条件成立时才交换。'
+            : '条件判断已找到；还差「交换 … 中第 … 项与第 … 项」：点左侧「📚 数组」找到它，放入「那么」分支。',
         }
       }
       const cond = inputOf(loopIf, 'IF0')
@@ -702,33 +728,33 @@ const validateTask = () => {
       if (!compare) {
         return {
           ok: false,
-          msg: '给「如果」配一个比较条件：点左边「⚖️ 比一比」，拖一个比大小的积木放进「如果」左边的格子里。',
+          msg: '给「如果」添加比较条件：点左侧「⚖️ 比较与逻辑」，把比较积木放进「如果」左侧的条件输入格。',
         }
       }
       if (compare.getFieldValue('OP') !== 'GT') {
         return {
           ok: false,
-          msg: '条件里的比一比还不是「大于」：冒泡排序要左边比右边大才交换，把它换成「>」。',
+          msg: '比较运算符应为「>」（大于）：冒泡排序在左边元素大于右边元素时交换。',
         }
       }
-      return { ok: true, msg: '条件 + 交换放对位置啦！左边比右边大，就交换它们。' }
+      return { ok: true, msg: '第 4 步完成：条件判断和交换位置正确（数组[j] > 数组[j+1] 时交换）。' }
     }
     default: {
       if (!byType('pb_print').length) {
         return {
           ok: false,
-          msg: '最后一步：点左边「📢 输出」，把「输出 …」接在最下面，把变量「数组」放进去。',
+          msg: '第 5 步：点左侧「📢 输出」，把「输出 …」接到程序末尾，并放入变量「数组」。',
         }
       }
       if (!runResult.value) {
-        return { ok: false, msg: '积木搭好啦！点「▶ 运行并检查」看看结果。' }
+        return { ok: false, msg: '积木已就绪，点「▶ 运行并检查」查看运行结果。' }
       }
       if (!runResult.value.ok) {
         return {
           ok: false,
           msg: runResult.value.error
-            ? `运行出错了：${runResult.value.error}`
-            : '积木搭好啦！点「▶ 运行并检查」看看结果。',
+            ? `运行出错：${runResult.value.error}`
+            : '积木已就绪，点「▶ 运行并检查」查看运行结果。',
         }
       }
       if (!taskOutputOk()) {
@@ -736,10 +762,10 @@ const validateTask = () => {
         const last = logs.length ? logs[logs.length - 1] : '空'
         return {
           ok: false,
-          msg: `输出现在是 ${last}，还不是 [1, 2, 3, 5, 8]。检查一下「比较」和「交换」的位置对不对。`,
+          msg: `当前输出为 ${last}，还不是 [1, 2, 3, 5, 8]。请检查比较条件和交换的位置。`,
         }
       }
-      return { ok: true, msg: '太棒了！输出正是 [1, 2, 3, 5, 8]，小熊的数字排好队啦！' }
+      return { ok: true, msg: '全部完成：输出为 [1, 2, 3, 5, 8]，数组已按升序排列。' }
     }
   }
 }
@@ -754,10 +780,10 @@ const startTask = () => {
   exampleModified.value = false
   predict.value = null
   taskMsg.value = hasBlocks.value
-    ? '画布上已经有积木：可以点「✅ 检查一下」接着做，卡住了就点「🦉 给个线索」或「👀 看这一小步」。'
-    : '跟着 5 步走，帮小熊把 5 个数字从小到大排好队吧！'
+    ? '画布上已有积木：可点「✅ 检查步骤」继续；需要帮助时点「💡 提示」或「👀 查看示例步骤」。'
+    : '按 5 个步骤完成冒泡排序：定义数组 → 求长度 → 嵌套循环 → 条件交换 → 输出结果。'
   taskMsgKind.value = 'info'
-  toolboxHint.value = '🐻 任务目标：把数组 [5, 3, 8, 2, 1] 按从小到大排好队'
+  toolboxHint.value = '📘 练习目标：用冒泡排序把数组 [5, 3, 8, 2, 1] 按升序排列'
   nextTick(() => setTimeout(syncTaskFocus, 60))
   saveStateSoon()
 }
@@ -768,7 +794,7 @@ const exitTask = () => {
   taskMsg.value = ''
   taskDemoOpen.value = false
   toolboxRows().forEach((r) => r.classList.remove('pb-task-focus', 'pb-clue'))
-  toolboxHint.value = '已切到自由搭建，可以自由拖积木啦！'
+  toolboxHint.value = '已切换到自由搭建模式，可以自由拖拽积木。'
   saveStateSoon()
 }
 
@@ -784,7 +810,7 @@ const restartTask = () => {
   activeExampleIdx.value = -1
   exampleModified.value = false
   predict.value = null
-  taskMsg.value = '重新开始啦！先给数组篮装上 5, 3, 8, 2, 1。'
+  taskMsg.value = '练习已重置：进入第 1 步，定义数组 [5, 3, 8, 2, 1]。'
   taskMsgKind.value = 'info'
   toolboxHint.value = TASK_STEPS[0].tip
   scheduleFit()
@@ -794,7 +820,7 @@ const restartTask = () => {
 
 const checkTaskStep = () => {
   if (!ws || taskDone.value) return
-  // 最后一步自动帮孩子点一次运行并检查结果
+  // 最后一步自动执行一次，检查最终输出
   if (taskStep.value === TASK_STEPS.length - 1) {
     const hasPrint = ws.getAllBlocks(false).some((b) => b.type === 'pb_print')
     if (hasPrint && (resultStale.value || !taskOutputOk())) run()
@@ -805,7 +831,7 @@ const checkTaskStep = () => {
   if (!res.ok) return
   if (taskStep.value >= TASK_STEPS.length - 1) {
     taskDone.value = true
-    toolboxHint.value = '🎉 通关啦！点「🐢 慢放看过程」看看每一步怎么排队，或「🔄 再走一遍」。'
+    toolboxHint.value = '🎉 练习完成！点「🐢 慢放看过程」逐步查看执行过程，或点「🔄 重新练习」。'
     toolboxRows().forEach((r) => r.classList.remove('pb-task-focus', 'pb-clue'))
     saveStateSoon()
     return
@@ -820,8 +846,8 @@ const checkTaskStep = () => {
 const giveTaskClue = () => {
   const res = validateTask()
   taskMsg.value = res.ok
-    ? `✅ ${res.msg} 现在可以点「${taskStep.value === TASK_STEPS.length - 1 ? '▶ 运行并检查' : '✅ 检查一下'}」过关啦！`
-    : `🦉 小线索：${res.msg}`
+    ? `✅ ${res.msg} 现在可点「${taskStep.value === TASK_STEPS.length - 1 ? '▶ 运行并检查' : '✅ 检查步骤'}」完成本步。`
+    : `💡 提示：${res.msg}`
   taskMsgKind.value = res.ok ? 'ok' : 'warn'
   const focus = TASK_FOCUS[taskStep.value] || []
   if (focus.length) pulseTaskCategory(focus[focus.length - 1])
@@ -922,7 +948,7 @@ const saveStateSoon = () => {
   autosaveTimer = setTimeout(saveStateNow, 350)
 }
 
-// ===== 先猜一猜 / 小步示范弹窗 =====
+// ===== 预测 / 示例步骤弹窗 =====
 const closePredict = () => {
   predict.value = null
 }
@@ -1038,9 +1064,9 @@ onMounted(() => {
   if (restored && ws.getAllBlocks(false).length) {
     toolboxHint.value = taskActive.value
       ? taskDone.value
-        ? '💾 上次的小熊任务已经通关啦，可以点「再走一遍」或去自由搭建。'
-        : '💾 已恢复上次没搭完的小熊任务，继续加油！'
-      : '💾 已恢复上次没搭完的积木，继续吧！'
+        ? '💾 上次的冒泡排序练习已完成，可以「重新练习」或去自由搭建。'
+        : '💾 已恢复上次未完成的冒泡排序练习，继续。'
+      : '💾 已恢复上次未完成的积木。'
     scheduleFit()
   }
   if (restored && taskActive.value && !taskDone.value) {
@@ -1160,7 +1186,7 @@ const run = () => {
     runResult.value = {
       ok: false,
       logs: [],
-      error: '画布是空的：从左侧积木盒拖几块积木，或先点上方「🍬 示范」载入一个。',
+      error: '画布为空：从左侧积木面板拖入积木，或点击上方「📚 示例」加载一个完整算法。',
     }
     resultStale.value = false
     revealResultOnNarrow()
@@ -1182,7 +1208,7 @@ const run = () => {
     : {
         ok: false,
         logs: res.logs,
-        error: res.friendly || res.error || '运行出了点小问题，检查一下积木有没有空着的格子。',
+        error: res.friendly || res.error || '运行出现错误，请检查是否有空着的输入格或写错的变量名。',
         rawError: res.error,
       }
   resultStale.value = false
@@ -1225,11 +1251,11 @@ const revealTraceOnNarrow = () => {
       </button>
       <div class="builder__brand">
         <div class="builder__title">🧩 积木编程</div>
-        <div class="builder__sub">拖一拖、拼一拼，把算法搭出来 ✨</div>
+        <div class="builder__sub">拖拽积木，构建并验证算法</div>
       </div>
       <div class="builder__spacer"></div>
       <div v-if="!taskActive" class="builder__examples">
-        <span class="builder__examplesLabel">🍬 示范</span>
+        <span class="builder__examplesLabel">📚 示例</span>
         <button v-for="(ex, i) in EXAMPLES" :key="ex.name" class="btn2" type="button" @click="loadExample(i)">
           {{ ex.name }}
         </button>
@@ -1239,41 +1265,41 @@ const revealTraceOnNarrow = () => {
       <button class="builder__run" type="button" @click="run">▶ 运行</button>
     </header>
 
-    <!-- 小熊排队任务：一步步引入新积木，可随时退出回自由搭建 -->
-    <section v-if="taskActive" class="taskbar" aria-label="小熊排队任务">
+    <!-- 冒泡排序分步练习：逐步引入新概念，可随时退出回自由搭建 -->
+    <section v-if="taskActive" class="taskbar" aria-label="冒泡排序分步练习">
       <template v-if="!taskDone">
         <div class="taskbar__main">
           <div class="taskbar__left">
             <div class="taskbar__head">
-              <span class="taskbar__emoji" aria-hidden="true">🐻</span>
-              <span class="taskbar__title">小熊排队任务</span>
+              <span class="taskbar__emoji" aria-hidden="true">📘</span>
+              <span class="taskbar__title">冒泡排序分步练习</span>
               <span class="taskbar__progress">第 {{ taskStep + 1 }} / {{ TASK_STEPS.length }} 步</span>
-              <span class="taskbar__new">新积木：{{ taskCurrent.newBlock }}</span>
+              <span class="taskbar__new">新概念：{{ taskCurrent.newBlock }}</span>
             </div>
             <div class="taskbar__steptitle">{{ taskCurrent.title }}</div>
             <div class="taskbar__tip">{{ taskCurrent.tip }}</div>
           </div>
           <div class="taskbar__actions">
             <button class="taskbtn taskbtn--primary" type="button" @click="checkTaskStep">
-              {{ taskStep === TASK_STEPS.length - 1 ? '▶ 运行并检查' : '✅ 检查一下' }}
+              {{ taskStep === TASK_STEPS.length - 1 ? '▶ 运行并检查' : '✅ 检查步骤' }}
             </button>
             <button
               class="taskbtn"
               type="button"
-              title="只给一个小线索，不直接帮你摆好"
+              title="只给出当前步骤的提示，不直接修改画布"
               @click="giveTaskClue"
             >
-              🦉 给个线索
+              💡 提示
             </button>
             <button
               class="taskbtn"
               type="button"
-              title="看这一小步的摆法示意，不改动画布"
+              title="查看当前步骤的积木结构示意，不修改画布"
               @click="taskDemoOpen = true"
             >
-              👀 看这一小步
+              👀 查看示例步骤
             </button>
-            <button class="taskbtn taskbtn--ghost" type="button" @click="exitTask">退出任务</button>
+            <button class="taskbtn taskbtn--ghost" type="button" @click="exitTask">退出练习</button>
           </div>
         </div>
         <div v-if="taskMsg" class="taskbar__msg" :class="`taskbar__msg--${taskMsgKind}`" role="status">
@@ -1289,17 +1315,19 @@ const revealTraceOnNarrow = () => {
         </div>
       </template>
       <div v-else class="taskbar__done">
-        <div class="taskbar__doneTitle">🎉 通关啦！小熊的数字排好队：[1, 2, 3, 5, 8]</div>
-        <div class="taskbar__doneSub">你学会了：数组篮 → 数长度 → 重复做 → 条件交换 → 输出。</div>
+        <div class="taskbar__doneTitle">🎉 练习完成！排序结果：[1, 2, 3, 5, 8]</div>
+        <div class="taskbar__doneSub">
+          掌握内容：数组定义 → 数组长度 → 嵌套循环 → 条件判断与交换 → 输出结果。
+        </div>
         <div class="taskbar__actions">
-          <button class="taskbtn taskbtn--primary" type="button" @click="restartTask">🔄 再走一遍</button>
-          <button class="taskbtn" type="button" @click="exitTask">去自由搭建 →</button>
+          <button class="taskbtn taskbtn--primary" type="button" @click="restartTask">🔄 重新练习</button>
+          <button class="taskbtn" type="button" @click="exitTask">自由搭建 →</button>
           <button class="taskbtn" type="button" @click="copyTaskSummary">
-            {{ taskCopied ? '✅ 已复制，可以发给家长看啦' : '📋 复制学习小结' }}
+            {{ taskCopied ? '✅ 已复制，可粘贴发送' : '📋 复制学习小结' }}
           </button>
         </div>
         <details class="taskbar__summary">
-          <summary>📝 看学习小结（也可以手动复制）</summary>
+          <summary>📝 查看学习小结（也可手动复制）</summary>
           <p>{{ taskSummaryText }}</p>
         </details>
       </div>
@@ -1313,13 +1341,13 @@ const revealTraceOnNarrow = () => {
             <div class="builder__emptyhintCard">
               <div class="builder__emptyhintEmoji">🧸</div>
               <div class="builder__emptyhintTitle">
-                {{ taskActive ? '跟着上面的小任务，一步一步搭' : '从左侧「积木盒」拖积木到这里' }}
+                {{ taskActive ? '按步骤完成冒泡排序练习' : '从左侧积木面板拖拽积木到画布' }}
               </div>
               <div class="builder__emptyhintSub">
                 {{
                   taskActive
-                    ? '不会摆就点「👀 看这一小步」，看个示意再自己来'
-                    : '或点上方「🍬 示范」一键载入一个搭好的算法'
+                    ? '需要帮助时点上方「👀 查看示例步骤」，查看当前步骤的结构示意'
+                    : '或点击上方「📚 示例」加载一个完整算法'
                 }}
               </div>
             </div>
@@ -1364,7 +1392,7 @@ const revealTraceOnNarrow = () => {
           <div v-if="hideBlocks" class="blockmask">
             <div class="blockmask__card">
               <div class="blockmask__emoji" aria-hidden="true">🙈</div>
-              <div class="blockmask__title">积木被遮住啦</div>
+              <div class="blockmask__title">积木已遮住</div>
               <div class="blockmask__sub">看着右边代码，猜猜左边用了哪些积木？</div>
               <button class="taskbtn taskbtn--primary" type="button" @click="hideBlocks = false">
                 👀 揭晓积木
@@ -1385,7 +1413,7 @@ const revealTraceOnNarrow = () => {
               :aria-selected="taskActive"
               @click="startTask"
             >
-              🐻 跟着学
+              🎯 分步练习
             </button>
             <button
               class="modeswitch__btn"
@@ -1395,7 +1423,7 @@ const revealTraceOnNarrow = () => {
               :aria-selected="!taskActive"
               @click="exitTask"
             >
-              🧱 自由搭
+              🧱 自由搭建
             </button>
           </div>
         </div>
@@ -1440,8 +1468,8 @@ const revealTraceOnNarrow = () => {
             />
             <div v-if="hideCode" class="codemask">
               <div class="codemask__emoji" aria-hidden="true">🙈</div>
-              <div class="codemask__title">代码被遮住啦</div>
-              <div class="codemask__sub">看着左边积木，说说这段代码在做什么？</div>
+              <div class="codemask__title">代码已遮住</div>
+              <div class="codemask__sub">根据左侧积木，写出这段算法对应的代码</div>
               <button class="taskbtn taskbtn--primary" type="button" @click="hideCode = false">
                 👀 揭晓代码
               </button>
@@ -1467,8 +1495,8 @@ const revealTraceOnNarrow = () => {
                 {{
                   exampleModified
                     ? runResult?.ok && !resultStale
-                      ? '✅ 已改好，结果已更新'
-                      : '🔧 已改好，点运行看看'
+                      ? '✅ 已修改，结果已更新'
+                      : '🔧 已修改，点击运行'
                     : activeExample.modify.label
                 }}
               </button>
@@ -1480,10 +1508,10 @@ const revealTraceOnNarrow = () => {
               >
                 🐢 慢放看过程
               </button>
-              <span v-if="runResult && resultStale" class="panelstale">🔄 积木改过啦，再点运行刷新</span>
+              <span v-if="runResult && resultStale" class="panelstale">🔄 积木已修改，请重新运行刷新结果</span>
             </div>
           </div>
-          <div v-if="!runResult" class="panelhint">🌱 还没运行哦～点右上角「▶ 运行」看看结果吧</div>
+          <div v-if="!runResult" class="panelhint">尚未运行，点击右上角「▶ 运行」查看输出。</div>
           <div v-else-if="runResult.error" class="panelerror">{{ runResult.error }}</div>
           <template v-else>
             <pre
@@ -1491,7 +1519,9 @@ const revealTraceOnNarrow = () => {
             ><code>{{ runResult.logs.length ? runResult.logs.join('\n') : '（✨ 运行成功，没有输出内容）' }}</code></pre>
             <div v-if="traceActive" class="tracebox">
               <div class="tracebox__head">
-                <span class="tracebox__title">🐢 第 {{ traceIndex + 1 }} / {{ traceTotal }} 步</span>
+                <span class="tracebox__title"
+                  >🐢 执行过程：第 {{ traceIndex + 1 }} / {{ traceTotal }} 步</span
+                >
                 <div class="tracebox__btns">
                   <button class="tracebtn" type="button" @click="toggleTracePlay">
                     {{ tracePlaying ? '⏸ 暂停' : traceIndex >= traceTotal - 1 ? '▶ 再看一遍' : '▶ 继续' }}
@@ -1523,9 +1553,9 @@ const revealTraceOnNarrow = () => {
                 </div>
               </div>
               <div v-if="traceTruncated" class="tracebox__tip">
-                过程有点长，先演示前面 {{ traceSteps.length }} 步啦。
+                过程较长，仅展示前 {{ traceSteps.length }} 步。
               </div>
-              <div class="tracebox__tip">小盒子里的数会跟着每一步变化，注意看哪里变了。</div>
+              <div class="tracebox__tip">变量值会随执行步骤更新，高亮表示这一步发生了变化。</div>
             </div>
           </template>
         </section>
@@ -1545,25 +1575,25 @@ const revealTraceOnNarrow = () => {
 
         <details v-if="!traceActive" class="panelcard panelcard--muted panelcard--howto">
           <summary class="howto__summary">
-            <span>💡 怎么玩</span>
-            <span class="howto__more">点开看小提示</span>
+            <span>💡 使用说明</span>
+            <span class="howto__more">点开查看提示</span>
           </summary>
           <ul class="paneltips">
             <li>
-              左边按「重复做 / 做选择 / 变量盒 / 数组篮 / 算一算 / 比一比 /
-              输出」分好类，点开就能看到它是干什么的
+              左侧按「循环 / 条件判断 / 变量 / 数组 / 算术运算 / 比较与逻辑 / 函数 /
+              输出」分类，拖入积木即可查看对应说明
             </li>
-            <li>想跟着一步步学，就点底部「🐻 跟着学」；想自己随便搭，就点「🧱 自由搭」</li>
-            <li>点「🎬 看示范」载入后先猜一猜，再点「▶ 运行」对照，还可以点「改一改」看看会发生什么变化</li>
-            <li>运行后点「🐢 慢放看过程」，能一块块看积木执行、数组和变量一步一步怎么变</li>
-            <li>画布可拖空白处平移、滚轮缩放；积木跑偏了点「✨ 适应画布」拉回来</li>
-            <li>积木会自动保存在这台电脑里，刷新或离开再回来都能接着搭</li>
+            <li>需要引导时点底部「🎯 分步练习」，按 5 步完成冒泡排序；自由搭建点「🧱 自由搭建」</li>
+            <li>点击「📚 示例」加载完整算法，先预测输出，再运行对照，也可点「🔧 修改数据」观察输入变化</li>
+            <li>运行后点「🐢 慢放看过程」，可逐块查看执行顺序、变量值和对应代码行</li>
+            <li>画布可拖动空白处平移、滚轮缩放；积木偏离视野时点「✨ 适应画布」</li>
+            <li>积木会自动保存在当前浏览器，刷新或离开后仍可继续编辑</li>
           </ul>
         </details>
       </aside>
     </div>
 
-    <!-- 先猜一猜：载入示范后的预测小问题 -->
+    <!-- 预测：载入示例后的运行结果预测 -->
     <div
       v-if="predict"
       class="guide"
@@ -1574,7 +1604,7 @@ const revealTraceOnNarrow = () => {
     >
       <div class="guide__card">
         <div class="guide__emoji" aria-hidden="true">🔮</div>
-        <div id="predict-title" class="guide__title">先猜一猜，再运行</div>
+        <div id="predict-title" class="guide__title">先预测，再运行</div>
         <p class="guide__q">{{ predict.q }}</p>
         <div class="guide__opts">
           <button
@@ -1594,7 +1624,7 @@ const revealTraceOnNarrow = () => {
           class="guide__result"
           :class="{ 'is-ok': predict.picked === predict.answer }"
         >
-          {{ predict.picked === predict.answer ? '🎉 猜对啦！' : '💡 没关系，来看看原因：' }}
+          {{ predict.picked === predict.answer ? '🎉 预测正确！' : '💡 解析：' }}
           {{ predict.explain }}
         </div>
         <div class="guide__actions">
@@ -1606,20 +1636,20 @@ const revealTraceOnNarrow = () => {
           >
             ▶ 运行验证
           </button>
-          <button v-else class="taskbtn" type="button" @click="closePredict">先不猜，直接看</button>
+          <button v-else class="taskbtn" type="button" @click="closePredict">先跳过，直接运行</button>
           <button
             v-if="predict.picked != null"
             class="taskbtn taskbtn--ghost"
             type="button"
             @click="closePredict"
           >
-            我自己点运行
+            我自己运行
           </button>
         </div>
       </div>
     </div>
 
-    <!-- 小熊任务：看这一小步的静态示意（不改画布） -->
+    <!-- 分步练习：查看当前步骤的静态结构示意（不改画布） -->
     <div
       v-if="taskDemoOpen"
       class="guide"
@@ -1630,7 +1660,7 @@ const revealTraceOnNarrow = () => {
     >
       <div class="guide__card guide__card--demo">
         <div class="guide__emoji" aria-hidden="true">👀</div>
-        <div id="demo-title" class="guide__title">看这一小步怎么摆</div>
+        <div id="demo-title" class="guide__title">查看示例步骤</div>
         <div class="guide__sub">{{ taskDemo.title }}</div>
         <div class="taskdemo">
           <div
@@ -1646,7 +1676,7 @@ const revealTraceOnNarrow = () => {
         <p class="guide__note">{{ taskDemo.note }}</p>
         <div class="guide__actions">
           <button class="taskbtn taskbtn--primary" type="button" @click="taskDemoOpen = false">
-            看懂了，我自己来
+            我明白了，继续
           </button>
         </div>
       </div>
@@ -1936,7 +1966,7 @@ const revealTraceOnNarrow = () => {
     var(--shadow),
     inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
-/* 小熊排队任务条 */
+/* 冒泡排序分步练习任务条 */
 .taskbar {
   flex: 0 0 auto;
   display: flex;
@@ -2721,7 +2751,7 @@ const revealTraceOnNarrow = () => {
   line-height: 1.5;
 }
 
-/* 弹窗：先猜一猜 / 看这一小步 */
+/* 弹窗：预测 / 示例步骤 */
 .guide {
   position: fixed;
   inset: 0;
@@ -3023,7 +3053,7 @@ const revealTraceOnNarrow = () => {
   stroke: var(--accent);
   stroke-width: 2.5px;
 }
-/* 跟着学模式：把当前步骤用不到的分类轻轻压暗，用到的那一类亮起来 */
+/* 分步练习模式：把当前步骤用不到的分类轻轻压暗，用到的那一类亮起来 */
 .builder--task :deep(.blocklyTreeRow) {
   opacity: 0.5;
   transition:

@@ -8,6 +8,7 @@ import {
   VISUALIZERS,
 } from '../logic/visualizers'
 import { friendlyJsonError } from '../logic/input-guard'
+import { buildPredictions } from './predictions'
 
 const props = defineProps({
   algoId: { type: String, required: true },
@@ -24,12 +25,87 @@ const speedMs = ref(600)
 let timer = null
 let debounceTimer = null
 
+// 「先猜一猜」：到达预测点时暂停播放，先让用户猜下一步，再继续
+const resolvedQuizzes = ref(new Set())
+const dismissedQuizzes = ref(new Set())
+const wrongPicks = ref(new Set())
+const wrongHint = ref('')
+const quizSolved = ref(false)
+const quizSuccess = ref('')
+let resumeAfterQuiz = false
+
 const canPlay = computed(() => (trace.value.steps?.length ?? 0) > 1)
 const step = computed(() => trace.value.steps?.[idx.value] ?? null)
 const total = computed(() => trace.value.steps?.length ?? 0)
 const progressText = computed(() => (total.value ? `${idx.value + 1} / ${total.value}` : '0 / 0'))
 const supportedCount = computed(() => Object.keys(VISUALIZERS).length)
 const barsDense = computed(() => (step.value?.arr?.length ?? 0) > 40)
+const checkpoints = computed(() => buildPredictions(props.algoId, trace.value))
+const activeQuiz = computed(() => {
+  if (!checkpoints.value.length) return null
+  return (
+    checkpoints.value.find(
+      (cp) =>
+        cp.at === idx.value && !resolvedQuizzes.value.has(cp.id) && !dismissedQuizzes.value.has(cp.id),
+    ) ?? null
+  )
+})
+
+const resetQuizState = () => {
+  resolvedQuizzes.value = new Set()
+  dismissedQuizzes.value = new Set()
+  wrongPicks.value = new Set()
+  wrongHint.value = ''
+  quizSolved.value = false
+  quizSuccess.value = ''
+  resumeAfterQuiz = false
+}
+
+watch(
+  () => activeQuiz.value?.id ?? '',
+  (id) => {
+    wrongPicks.value = new Set()
+    wrongHint.value = ''
+    quizSolved.value = false
+    quizSuccess.value = ''
+    if (id) {
+      if (playing.value) resumeAfterQuiz = true
+      playing.value = false
+      stopTimer()
+    }
+  },
+)
+
+const answerQuiz = (cp, optionIndex) => {
+  if (quizSolved.value) return
+  const opt = cp.options[optionIndex]
+  if (!opt) return
+  if (opt.ok) {
+    quizSolved.value = true
+    quizSuccess.value = cp.success
+    wrongHint.value = ''
+  } else {
+    wrongPicks.value = new Set([...wrongPicks.value, optionIndex])
+    wrongHint.value = cp.hint
+  }
+}
+
+const continueQuiz = (cp) => {
+  if (!quizSolved.value) return
+  const shouldResume = resumeAfterQuiz
+  resumeAfterQuiz = false
+  resolvedQuizzes.value = new Set([...resolvedQuizzes.value, cp.id])
+  idx.value = Math.min(total.value - 1, cp.at + 1)
+  if (shouldResume) playing.value = true
+}
+
+const skipQuiz = (cp) => {
+  const shouldResume = resumeAfterQuiz
+  resumeAfterQuiz = false
+  dismissedQuizzes.value = new Set([...dismissedQuizzes.value, cp.id])
+  idx.value = Math.min(total.value - 1, cp.at + 1)
+  if (shouldResume) playing.value = true
+}
 
 function stopTimer() {
   if (timer) {
@@ -55,9 +131,11 @@ const buildFromText = (text) => {
     const t = buildTrace(props.algoId, parsed)
     trace.value = t
     speedMs.value = defaultSpeedMsFor(props.algoId)
+    resetQuizState()
   } catch (e) {
     trace.value = { view: 'none', title: '无法生成演示', steps: [] }
     errorText.value = e instanceof Error ? e.message : String(e)
+    resetQuizState()
   }
 }
 
@@ -84,24 +162,31 @@ watch(
 
 const toggle = () => {
   if (!canPlay.value) return
+  // 停在预测点时先答题，不直接继续播放
+  if (activeQuiz.value) return
   playing.value = !playing.value
 }
 
 const prev = () => {
   playing.value = false
   stopTimer()
+  resumeAfterQuiz = false
   idx.value = Math.max(0, idx.value - 1)
 }
 
 const next = () => {
   playing.value = false
   stopTimer()
+  resumeAfterQuiz = false
+  const q = activeQuiz.value
+  if (q) dismissedQuizzes.value = new Set([...dismissedQuizzes.value, q.id])
   idx.value = Math.min(total.value - 1, idx.value + 1)
 }
 
 const reset = () => {
   playing.value = false
   stopTimer()
+  resumeAfterQuiz = false
   idx.value = 0
 }
 
@@ -109,6 +194,7 @@ const reset = () => {
 const onScrub = (e) => {
   playing.value = false
   stopTimer()
+  resumeAfterQuiz = false
   idx.value = Number(e.target.value)
 }
 
@@ -274,6 +360,48 @@ const rowCellClass = (c, r, k) => [ROW_KIND[c?.k] ?? '', isChanged(`${r}:${k}`) 
       aria-label="演示进度"
       @input="onScrub"
     />
+
+    <!-- 先猜一猜：关键步骤先停下来让用户预测，答对/跳过后再继续 -->
+    <div v-if="activeQuiz" class="guess" role="group" aria-label="先猜一猜">
+      <div class="guess__top">
+        <span class="guess__tag">🤔 先猜一猜</span>
+        <span class="guess__topic">{{ activeQuiz.tag }}</span>
+      </div>
+      <div class="guess__q">{{ activeQuiz.prompt }}</div>
+      <div class="guess__opts">
+        <button
+          v-for="(opt, oi) in activeQuiz.options"
+          :key="oi"
+          class="guess__opt"
+          :class="{
+            'guess__opt--wrong': wrongPicks.has(oi),
+            'guess__opt--right': quizSolved && opt.ok,
+          }"
+          type="button"
+          :disabled="quizSolved || wrongPicks.has(oi)"
+          @click="answerQuiz(activeQuiz, oi)"
+        >
+          <span class="guess__mark" aria-hidden="true">
+            {{ quizSolved && opt.ok ? '✅' : wrongPicks.has(oi) ? '❌' : '○' }}
+          </span>
+          {{ opt.text }}
+        </button>
+      </div>
+      <div v-if="wrongHint && !quizSolved" class="guess__hint" role="status">
+        💡 {{ wrongHint }}（再想一想，或点下面「跳过」直接看下一步）
+      </div>
+      <div v-if="quizSolved" class="guess__ok" role="status">
+        <span>✅ {{ quizSuccess }}</span>
+        <button class="btn2 guess__next" type="button" @click="continueQuiz(activeQuiz)">
+          继续 →
+        </button>
+      </div>
+      <div class="guess__foot">
+        <button class="guess__skip" type="button" @click="skipQuiz(activeQuiz)">
+          跳过，直接看下一步
+        </button>
+      </div>
+    </div>
 
     <div v-if="trace.view === 'none'" class="viz__empty">
       <div>这个算法暂时没有动态演示。</div>
@@ -536,6 +664,123 @@ const rowCellClass = (c, r, k) => [ROW_KIND[c?.k] ?? '', isChanged(`${r}:${k}`) 
   min-height: 260px;
   max-height: 380px;
   overflow-y: auto;
+}
+
+/* 「先猜一猜」小卡片 */
+.guess {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1.5px dashed var(--accent-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent-bg) 62%, var(--panel));
+}
+.guess__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.guess__tag {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--text-h);
+  letter-spacing: 0.2px;
+}
+.guess__topic {
+  font-size: 11px;
+  color: var(--muted);
+}
+.guess__q {
+  font-size: 13.5px;
+  line-height: 1.55;
+  font-weight: 600;
+  color: var(--text-h);
+}
+.guess__opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.guess__opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-h-sm);
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text-h);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.guess__opt:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-bg) 50%, var(--panel));
+}
+.guess__opt:disabled {
+  cursor: default;
+}
+.guess__mark {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+.guess__opt--wrong {
+  opacity: 0.62;
+  border-color: color-mix(in srgb, #ef4444 45%, var(--border));
+  text-decoration: line-through;
+}
+.guess__opt--right {
+  border-color: color-mix(in srgb, #22c55e 65%, var(--border));
+  background: color-mix(in srgb, #22c55e 13%, var(--panel));
+  font-weight: 650;
+}
+.guess__hint {
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, #f59e0b 11%, var(--panel));
+  color: var(--text-h);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.guess__ok {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, #22c55e 12%, var(--panel));
+  color: var(--text-h);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.guess__next {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+.guess__foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.guess__skip {
+  border: none;
+  background: transparent;
+  padding: 3px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.guess__skip:hover {
+  color: var(--text-h);
 }
 .note {
   font-size: 12px;

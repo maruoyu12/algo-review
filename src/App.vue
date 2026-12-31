@@ -6,6 +6,7 @@ import AlgoDetail from './components/AlgoDetail.vue'
 import EntryChooser from './components/EntryChooser.vue'
 import DailyQuiz from './components/DailyQuiz.vue'
 import LearningReport from './components/LearningReport.vue'
+import PwaNotice from './components/PwaNotice.vue'
 import { ALGORITHMS } from './data'
 import { useTheme } from './composables/useTheme'
 import { useProgress } from './composables/useProgress'
@@ -212,6 +213,7 @@ const onToday = () => {
 
   <DailyQuiz v-if="dailyOpen" :initial-tab="dailyTab" @close="dailyOpen = false" @open-report="openReport" />
   <LearningReport v-if="reportOpen" @close="reportOpen = false" />
+  <PwaNotice />
 </template>
 
 <style scoped>
